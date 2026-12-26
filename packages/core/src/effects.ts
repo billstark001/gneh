@@ -2,7 +2,7 @@ import { invariant } from './errors.js';
 import { evaluateExpression } from './expression-runtime.js';
 import { safeKey } from './json.js';
 import { bindingOwner, lexicalScope } from './scope.js';
-import type { BindingPattern } from 'pure-expr/expr';
+import type { BindingPattern } from 'pure-expr';
 import type { CallableCallIR, CallableIR, EffectNode } from './ir.js';
 import type { EvaluationContext, Scope } from './view.js';
 

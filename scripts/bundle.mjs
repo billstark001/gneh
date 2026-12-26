@@ -16,7 +16,7 @@ const out = path.join(root, 'dist');
 fs.mkdirSync(out, { recursive: true });
 
 const offline = process.argv.includes('--offline');
-const offlineBrowserDependencies = new Set(['pure-expr', 'pure-expr/expr']);
+const offlineBrowserDependencies = new Set(['pure-expr']);
 
 /** Only the emergency/offline path uses this static CJS linker. No eval/new Function. */
 async function offlineBundle(entry, output) {

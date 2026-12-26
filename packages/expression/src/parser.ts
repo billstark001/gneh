@@ -17,7 +17,7 @@ import {
   type JSIncompleteBehavior,
   type JSScanBoundary,
   type JSScanProfile,
-} from 'pure-expr/expr';
+} from 'pure-expr';
 
 export interface GnehExpressionOptions {
   writes?: boolean;

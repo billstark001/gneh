@@ -23,6 +23,6 @@
   },
   "dependencies": {
     "@gneh/core": "workspace:*",
-    "pure-expr": "0.4.0"
+    "pure-expr": "0.5.1"
   }
 }

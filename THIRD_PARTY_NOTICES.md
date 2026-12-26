@@ -19,15 +19,15 @@ The root twee-grind MIT license is in `licenses/twee-grind-MIT.txt`. The Harlowe
 
 ## pure-expr
 
-Expression parsing, binding patterns, streaming scanners, and evaluation use `pure-expr` 0.4.0 under MIT. Browser bundles retain its notice in `licenses/pure-expr-MIT.txt`; standalone builds also retain the installed package license under `standalone/node_modules/pure-expr/LICENSE`.
+Expression parsing, binding patterns, streaming scanners, and evaluation use `pure-expr` 0.5.1 under MIT. Browser bundles retain its notice in `licenses/pure-expr-MIT.txt`; standalone builds also retain the installed package license under `standalone/node_modules/pure-expr/LICENSE`.
 
 ## parse5 and entities
 
-`@gneh/cli` uses parse5 8.0.1 under MIT for standards-compliant HTML parsing. parse5 uses entities 8.1.0 under BSD-2-Clause for the HTML character reference data. Generated standalone distributions retain their license files under `standalone/node_modules/parse5/LICENSE` and `standalone/node_modules/entities/LICENSE`.
+`@gneh/cli` uses parse5 8.1.1 under MIT for standards-compliant HTML parsing. parse5 uses entities 9.0.0 under BSD-2-Clause for the HTML character reference data. Generated standalone distributions retain their license files under `standalone/node_modules/parse5/LICENSE` and `standalone/node_modules/entities/LICENSE`.
 
 ## Commander
 
-`@gneh/cli` uses Commander 15.0.0 under MIT for command declarations, option validation, and generated help. Generated standalone distributions retain its license at `standalone/node_modules/commander/LICENSE`.
+`@gneh/cli` uses Commander 15.1.0 under MIT for command declarations, option validation, and generated help. Generated standalone distributions retain its license at `standalone/node_modules/commander/LICENSE`.
 
 ## Build and development dependencies
 

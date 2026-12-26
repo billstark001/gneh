@@ -4,7 +4,7 @@ import {
   createEvaluationEnvironment,
   type BindingStore,
   type ExpressionNode,
-} from 'pure-expr/expr';
+} from 'pure-expr';
 import { invariant } from './errors.js';
 import { safeKey } from './json.js';
 import { bindingOwner, flattenScope, hasBinding } from './scope.js';

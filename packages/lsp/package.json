@@ -26,6 +26,6 @@
   },
   "dependencies": {
     "@gneh/language-service": "workspace:*",
-    "vscode-languageserver": "^10.1.1"
+    "vscode-languageserver": "^11.0.2"
   }
 }

@@ -34,29 +34,28 @@ export function createProject(destination: string, template: TemplateKind = 'van
     dependencies: Record<string, string>;
     devDependencies: Record<string, string>;
   };
-  const packageVersion = (
-    JSON.parse(fs.readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')) as {
-      version: string;
-    }
-  ).version;
+  // Generate the same framework versions that the starter tests build against.
+  const { version: packageVersion, devDependencies: versions } = JSON.parse(
+    fs.readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'),
+  ) as { version: string; devDependencies: Record<string, string> };
   for (const dependencies of [manifest.dependencies, manifest.devDependencies])
     for (const [name, range] of Object.entries(dependencies))
       if (name.startsWith('@gneh/') && range === 'workspace:*') dependencies[name] = `^${packageVersion}`;
   manifest.name = packageName(destination);
   if (template === 'react') {
-    manifest.dependencies.react = '^19.1.0';
-    manifest.dependencies['react-dom'] = '^19.1.0';
-    manifest.devDependencies['@types/react'] = '^19.1.0';
-    manifest.devDependencies['@types/react-dom'] = '^19.1.0';
-    manifest.devDependencies['@vitejs/plugin-react'] = '^5.0.0';
+    manifest.dependencies.react = versions.react;
+    manifest.dependencies['react-dom'] = versions['react-dom'];
+    manifest.devDependencies['@types/react'] = versions['@types/react'];
+    manifest.devDependencies['@types/react-dom'] = versions['@types/react-dom'];
+    manifest.devDependencies['@vitejs/plugin-react'] = versions['@vitejs/plugin-react'];
   } else if (template === 'preact') {
-    manifest.dependencies.preact = '^10.27.0';
-    manifest.devDependencies['@preact/preset-vite'] = '^2.10.0';
+    manifest.dependencies.preact = versions.preact;
+    manifest.devDependencies['@preact/preset-vite'] = versions['@preact/preset-vite'];
   } else if (template === 'vue') {
-    manifest.dependencies.vue = '^3.5.0';
-    manifest.devDependencies['@vitejs/plugin-vue'] = '^6.0.0';
-    manifest.devDependencies.typescript = '^6.0.3';
-    manifest.devDependencies['vue-tsc'] = '^3.3.11';
+    manifest.dependencies.vue = versions.vue;
+    manifest.devDependencies['@vitejs/plugin-vue'] = versions['@vitejs/plugin-vue'];
+    manifest.devDependencies.typescript = versions.typescript;
+    manifest.devDependencies['vue-tsc'] = versions['vue-tsc'];
     manifest.scripts.typecheck = 'vue-tsc --noEmit';
   }
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');

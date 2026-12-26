@@ -33,7 +33,7 @@
     "@gneh/lsp": "workspace:*",
     "@gneh/source": "workspace:*",
     "@gneh/sugarcast": "workspace:*",
-    "commander": "^15.0.0",
-    "parse5": "^8.0.1"
+    "commander": "^15.1.0",
+    "parse5": "^8.1.1"
   }
 }

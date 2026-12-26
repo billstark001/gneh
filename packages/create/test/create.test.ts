@@ -61,7 +61,7 @@ test('@gneh/create emits distinct native React, Preact and Vue projects', async 
     assert.match(await fs.readFile(path.join(react, 'src/main.tsx'), 'utf8'), /bindBrowserHistory\(story\)/);
     assert.doesNotMatch(await fs.readFile(path.join(react, 'src/App.tsx'), 'utf8'), /story\.dispose/);
     assert.match(await fs.readFile(path.join(react, 'vite.config.ts'), 'utf8'), /plugin-react/);
-    assert.match(preactManifest.dependencies.preact, /^\^10\./);
+    assert.match(preactManifest.dependencies.preact, /^\^11\./);
     assert.equal(preactManifest.dependencies.vue, undefined);
     assert.match(await fs.readFile(path.join(preact, 'src/App.tsx'), 'utf8'), /preact\/hooks/);
     assert.doesNotMatch(await fs.readFile(path.join(preact, 'src/App.tsx'), 'utf8'), /preact\/compat/);

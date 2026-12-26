@@ -1,6 +1,6 @@
 import type { Diagnostic, Span } from './errors.js';
 import type { Json, State } from './json.js';
-import type { BindingPattern, ExpressionNode } from 'pure-expr/expr';
+import type { BindingPattern, ExpressionNode } from 'pure-expr';
 
 export const ABI_VERSION = 1 as const;
 
