@@ -1,8 +1,10 @@
 :: Start [start]
 # A new story
 
-This interface is ordinary application code. Change it, replace it with React or Vue,
-or mount gneh beside an existing application.
+You find a brass bell beside a sign that reads “Ring once per visit.”
+An open book holds the [[? keeper’s notes -> Notes]].
+
+~>
 
 @action visit { @do $visits += 1; }
 
@@ -13,15 +15,28 @@ or mount gneh beside an existing application.
 
 [[Visit again => visit]]
 
+~+
+
 @VisitCount("Visits") {
-  *The count is stored in story state.*
+  *The keeper writes down every ring.*
 }
 
 [[Continue -> End]]
 
+:: Notes
+# The keeper’s notes
+
+The bell rings in two rooms.
+
+~+
+
+One of them is always empty.
+
+Use Back to return to the page you were reading.
+
 :: End
 # The next passage
 
-Your story starts here.
+A quieter bell answers from the other side of the door.
 
-[[Return -> Start]]
+[[! Return -> Start]]

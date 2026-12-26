@@ -22,6 +22,13 @@ test('@gneh/create copies an editable Vite application and never overwrites file
     assert.equal(manifest.dependencies['@gneh/runtime'], '^0.1.0');
     assert.equal(manifest.devDependencies['@gneh/vite'], '^0.1.0');
     assert.match(await fs.readFile(path.join(destination, 'src/ui.ts'), 'utf8'), /createApp/);
+    const main = await fs.readFile(path.join(destination, 'src/main.ts'), 'utf8');
+    assert.match(main, /visualNovel.flow/);
+    assert.match(main, /wiki.navigation/);
+    assert.match(main, /storyFlow.history/);
+    const ui = await fs.readFile(path.join(destination, 'src/ui.ts'), 'utf8');
+    assert.match(ui, /story\.advance\(\)/);
+    assert.match(ui, /bindBrowserHistory\(story\)/);
     const styles = await fs.readFile(path.join(destination, 'src/style.css'), 'utf8');
     assert.doesNotMatch(styles, /article\s*\{[^}]*max-width:\s*50rem/s);
     assert.match(styles, /--gneh-page-background/);
@@ -51,7 +58,7 @@ test('@gneh/create emits distinct native React, Preact and Vue projects', async 
     assert.match(await fs.readFile(path.join(react, 'src/App.tsx'), 'utf8'), /from 'react'/);
     assert.doesNotMatch(await fs.readFile(path.join(react, 'src/App.tsx'), 'utf8'), /story\/main\.inkdown/);
     assert.match(await fs.readFile(path.join(react, 'src/main.tsx'), 'utf8'), /story\/main\.inkdown/);
-    assert.match(await fs.readFile(path.join(react, 'src/main.tsx'), 'utf8'), /gnehEnvironment = 'story-flow'/);
+    assert.match(await fs.readFile(path.join(react, 'src/main.tsx'), 'utf8'), /bindBrowserHistory\(story\)/);
     assert.doesNotMatch(await fs.readFile(path.join(react, 'src/App.tsx'), 'utf8'), /story\.dispose/);
     assert.match(await fs.readFile(path.join(react, 'vite.config.ts'), 'utf8'), /plugin-react/);
     assert.match(preactManifest.dependencies.preact, /^\^10\./);
@@ -60,7 +67,7 @@ test('@gneh/create emits distinct native React, Preact and Vue projects', async 
     assert.doesNotMatch(await fs.readFile(path.join(preact, 'src/App.tsx'), 'utf8'), /preact\/compat/);
     assert.doesNotMatch(await fs.readFile(path.join(preact, 'src/App.tsx'), 'utf8'), /story\/main\.inkdown/);
     assert.match(await fs.readFile(path.join(preact, 'src/main.tsx'), 'utf8'), /story\/main\.inkdown/);
-    assert.match(await fs.readFile(path.join(preact, 'src/main.tsx'), 'utf8'), /gnehEnvironment = 'story-flow'/);
+    assert.match(await fs.readFile(path.join(preact, 'src/main.tsx'), 'utf8'), /bindBrowserHistory\(story\)/);
     assert.match(vueManifest.dependencies.vue, /^\^3\./);
     assert.equal(vueManifest.dependencies.preact, undefined);
     assert.match(vueManifest.devDependencies['vue-tsc'], /^\^3\./);
@@ -69,7 +76,7 @@ test('@gneh/create emits distinct native React, Preact and Vue projects', async 
     assert.match(await fs.readFile(path.join(vue, 'src/App.vue'), 'utf8'), /<template>/);
     assert.doesNotMatch(await fs.readFile(path.join(vue, 'src/App.vue'), 'utf8'), /story\/main\.inkdown/);
     assert.match(await fs.readFile(path.join(vue, 'src/main.ts'), 'utf8'), /story\/main\.inkdown/);
-    assert.match(await fs.readFile(path.join(vue, 'src/main.ts'), 'utf8'), /gnehEnvironment = 'story-flow'/);
+    assert.match(await fs.readFile(path.join(vue, 'src/main.ts'), 'utf8'), /bindBrowserHistory\(story\)/);
     await assert.rejects(() => fs.readFile(path.join(preact, 'src/ui.ts')), /ENOENT/);
     await assert.rejects(() => fs.readFile(path.join(vue, 'src/ui.ts')), /ENOENT/);
   } finally {

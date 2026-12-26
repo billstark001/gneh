@@ -34,11 +34,17 @@ export function App({ story }: { story: Story }) {
     [story],
   );
   return (
-    <div class="gneh-app" data-environment="story-flow">
+    <div class="gneh-app" data-links="decision">
       <header class="toolbar">
         <strong>
           GNĒH <small>Preact starter</small>
         </strong>
+        <button onClick={() => story.back()} disabled={!story.canBack}>
+          Back
+        </button>
+        <button onClick={() => story.forward()} disabled={!story.canForward}>
+          Forward
+        </button>
         <button onClick={() => story.undo()} disabled={!story.canUndo}>
           Undo
         </button>
@@ -62,19 +68,24 @@ export function App({ story }: { story: Story }) {
             {[...story.passages.values()]
               .filter((fragment) => fragment.metadata.nav !== false)
               .map((fragment) => (
-                <button
+                <a
                   key={fragment.id}
                   aria-current={fragment.id === story.current ? 'page' : undefined}
-                  onClick={() => story.navigate(fragment.id)}
+                  href={story.href(fragment.id)}
                 >
                   {String(fragment.metadata.title ?? fragment.id)}
-                </button>
+                </a>
               ))}
           </nav>
         </aside>
         <main>
           <div class="route">{story.current}</div>
           <StoryView view={view} />
+          <footer>
+            {story.suspension?.resume.type === 'manual' && (
+              <button onClick={() => story.advance()}>Continue reading</button>
+            )}
+          </footer>
         </main>
       </div>
     </div>

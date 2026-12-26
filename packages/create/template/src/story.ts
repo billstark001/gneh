@@ -1,12 +1,4 @@
-import type { State } from '@gneh/core';
 import { Story, type PassageSet, type StoryOptions } from '@gneh/runtime';
-
-export interface StoryAppOptions {
-  entry: string;
-  state?: State;
-  host?: StoryOptions['host'];
-  runtimeExtensions?: StoryOptions['runtimeExtensions'];
-}
 
 function browserHost(operation: string, args: readonly unknown[], story: Story): unknown {
   const slot = String(args[0] ?? 'default');
@@ -37,6 +29,6 @@ function browserHost(operation: string, args: readonly unknown[], story: Story):
   }
 }
 
-export function createStory(passages: PassageSet, options: StoryAppOptions): Story {
+export function createStory(passages: PassageSet, options: StoryOptions): Story {
   return new Story(passages, { ...options, host: options.host ?? browserHost });
 }

@@ -5,15 +5,11 @@
   background-color: var(--gneh-page-background);
   color-scheme: dark;
 }
-:root[data-gneh-environment='wiki'] {
+:root:has(.gneh-app[data-links='reference']) {
   --gneh-page-background: #f5f3ee;
   color-scheme: light;
 }
-:root[data-gneh-environment='story-flow'] {
-  --gneh-page-background: #141921;
-  color-scheme: dark;
-}
-:root[data-gneh-environment='visual-novel'] {
+:root:has(.gneh-app[data-projection='current']) {
   --gneh-page-background: #101727;
   color-scheme: dark;
 }
@@ -66,13 +62,33 @@ select {
   font-size: 0.6rem;
   letter-spacing: 0.08em;
 }
+button:enabled {
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.45;
+}
+.settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.85rem 1.5rem;
+  font-size: 0.85rem;
+  border-bottom: 1px solid var(--line);
+}
+.settings select {
+  margin-left: 0.3rem;
+  background: var(--surface);
+}
 .toolbar button,
-.toolbar select,
+.settings button,
+.settings select,
 footer button {
   border: 1px solid var(--line);
   border-radius: 0.4rem;
   color: inherit;
-  background: transparent;
+  background: var(--surface);
   padding: 0.35rem 0.65rem;
 }
 .layout {
@@ -97,7 +113,8 @@ nav {
   flex-direction: column;
   gap: 0.25rem;
 }
-nav button {
+nav a {
+  text-decoration: none;
   border: 0;
   border-radius: 0.35rem;
   padding: 0.55rem 0.7rem;
@@ -105,7 +122,7 @@ nav button {
   background: transparent;
   text-align: left;
 }
-nav button[aria-current='page'] {
+nav a[aria-current='page'] {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   font-weight: 700;
@@ -129,27 +146,19 @@ article h1 {
   font-size: clamp(2rem, 5vw, 3rem);
   font-weight: 500;
 }
-article a,
-.choices a {
+article a {
   color: var(--accent);
 }
-article button,
-.choices button {
+article button {
   border: 1px solid var(--accent);
   border-radius: 2rem;
   padding: 0.45rem 1rem;
   color: var(--accent);
   background: transparent;
 }
-.choices {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  max-width: 38rem;
-  margin: 1rem auto;
-}
 footer {
-  display: none;
+  margin-top: 1rem;
+  display: flex;
   justify-content: flex-end;
   align-items: center;
   gap: 1rem;
@@ -163,7 +172,7 @@ footer {
   color: #b33a2f;
 }
 
-.gneh-app[data-environment='story-flow'] {
+.gneh-app[data-links='decision'] {
   --surface: #191f29;
   --ink: #e3e8ef;
   --muted: #929dab;
@@ -171,19 +180,19 @@ footer {
   --accent: #b7a4ed;
   background: #141921;
 }
-.gneh-app[data-environment='story-flow'] .layout {
+.gneh-app[data-links='decision'] .layout {
   display: block;
   max-width: 65rem;
 }
-.gneh-app[data-environment='story-flow'] aside {
+.gneh-app[data-links='decision'] aside {
   display: none;
 }
-.gneh-app[data-environment='story-flow'] article {
+.gneh-app[data-links='decision'] article {
   font-size: 1.15rem;
   line-height: 1.9;
 }
 
-.gneh-app[data-environment='visual-novel'] {
+.gneh-app[data-projection='current'] {
   --surface: #121d31;
   --ink: #edf2fb;
   --muted: #9eacc4;
@@ -191,14 +200,8 @@ footer {
   --accent: #c4a76c;
   background: linear-gradient(125deg, #111d33, #24304b 50%, #101727);
 }
-.gneh-app[data-environment='visual-novel'] .layout {
-  display: block;
-  max-width: 70rem;
-}
-.gneh-app[data-environment='visual-novel'] aside {
-  display: none;
-}
-.gneh-app[data-environment='visual-novel'] article {
+
+.gneh-app[data-projection='current'] article {
   max-width: none;
   min-height: 10rem;
   padding: 1.5rem 2rem;
@@ -206,22 +209,21 @@ footer {
   border-radius: 0.75rem;
   background: #141e33ed;
 }
-.gneh-app[data-environment='visual-novel'] footer {
-  display: flex;
-}
-.gneh-app:not([data-environment='visual-novel']) .choices {
-  display: none;
-}
-
 @media (max-width: 700px) {
-  .toolbar {
+  .toolbar,
+  .settings {
+    gap: 0.45rem;
     flex-wrap: wrap;
     padding: 0.7rem;
   }
+  .toolbar strong {
+    width: 100%;
+  }
   .layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   aside {
+    min-width: 0;
     border-right: 0;
     border-bottom: 1px solid var(--line);
     padding: 0.7rem;

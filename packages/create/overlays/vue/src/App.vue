@@ -36,9 +36,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="gneh-app" data-environment="story-flow" :data-revision="revision">
+  <div class="gneh-app" data-links="decision" :data-revision="revision">
     <header class="toolbar">
       <strong>GNĒH <small>Vue starter</small></strong>
+      <button :disabled="!story.canBack" @click="story.back()">Back</button>
+      <button :disabled="!story.canForward" @click="story.forward()">Forward</button>
       <button :disabled="!story.canUndo" @click="story.undo()">Undo</button
       ><button :disabled="!story.canRedo" @click="story.redo()">Redo</button>
       <button @click="save">Save</button>
@@ -48,19 +50,22 @@ onBeforeUnmount(() => {
       <aside>
         <p>PASSAGES</p>
         <nav>
-          <button
+          <a
             v-for="fragment in [...story.passages.values()].filter((item) => item.metadata.nav !== false)"
             :key="fragment.id"
             :aria-current="fragment.id === current ? 'page' : undefined"
-            @click="story.navigate(fragment.id)"
+            :href="story.href(fragment.id)"
           >
             {{ String(fragment.metadata.title ?? fragment.id) }}
-          </button>
+          </a>
         </nav>
       </aside>
       <main>
         <div class="route">{{ current }}</div>
         <article ref="host" />
+        <footer>
+          <button v-if="story.suspension?.resume.type === 'manual'" @click="story.advance()">Continue reading</button>
+        </footer>
       </main>
     </div>
   </div>
