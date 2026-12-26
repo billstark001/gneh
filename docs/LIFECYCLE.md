@@ -52,3 +52,5 @@ The example captures the value at the call site. Moving `story.save()` inside th
 Nested actions and redirects share one transaction. Jobs run in registration order before global commit listeners, once view updates and traces have succeeded. Rollback discards the queue. Undo, redo, load and reset that replace an operation discard its queue and own a fresh one. Handles close before job delivery. Reusing a closed handle throws `TRANSACTION_CLOSED`.
 
 Callbacks run synchronously. The runtime does not await promises. Handle asynchronous errors in application code. A synchronous write error propagates after commit, so retry the write independently of the story action.
+
+When a subscription or trace runs inside an operation, starting another operation from the observer raises `STORY_REENTRY`. Use `onCommit` for follow-up work. Nested action calls inside the action itself still share its transaction. An unavailable undo or redo returns false and leaves the rest of the action intact. Disposal is final. To restart a disposed Story, construct a new instance.

@@ -216,7 +216,9 @@ Pass this function from the application's `host` switch. A production implementa
 
 ## When a custom renderer is justified
 
-Use `DOMOptions.extensions` when one semantic story node must own a DOM subtree or a third-party widget: a map, canvas game, code editor, media player, date picker, or sanitized rich-content component. This is lighter than a general `DOMPlugin`: it handles only `extension:<name>` views and has explicit mount/update/dispose hooks.
+For a project-specific Inkdown container such as `::: chapter`, add `sectionDOM('chapter')` to the renderer's plugins. It produces a `<section data-extension="chapter">` with the story children inside. Missing rules raise `DOM_UNSUPPORTED_VIEW`.
+
+Use `extensionRenderersPlugin` when one semantic story node must own a DOM subtree or a third-party widget such as a map or a media player. It handles `extension:<name>` views with explicit mount, update and disposal hooks.
 
 Inkdown is already able to emit such a node, including reactive attributes:
 
@@ -231,7 +233,7 @@ Bridge it to the DOM and back to the story when the application is assembled:
 ```ts
 import type { View } from '@gneh/core';
 import { Story } from '@gneh/runtime';
-import { DOMRenderer, type ExtensionRenderer } from '@gneh/renderer-dom';
+import { DOMRenderer, extensionRenderersPlugin, type ExtensionRenderer } from '@gneh/renderer-dom';
 
 function mapRenderer(story: Story): ExtensionRenderer {
   return (initial, document) => {
@@ -263,7 +265,7 @@ function mapRenderer(story: Story): ExtensionRenderer {
 
 const story = new Story(passages);
 const renderer = new DOMRenderer({
-  extensions: { map: mapRenderer(story) },
+  plugins: [extensionRenderersPlugin({ map: mapRenderer(story) })],
 });
 ```
 
@@ -278,7 +280,7 @@ An unknown Karlowe or Sugarcast macro can be connected in two explicit steps whe
 1. register a CST lowering or allow the frontend's generic `invoke` node, and declare its ID to the compiler;
 2. install a `RuntimeExtension` that returns semantic views or performs an allowed effect.
 
-If that result is DOM-specific, have the runtime extension return an `extension:<name>` view and install the corresponding `DOMOptions.extensions` renderer. The full bridge is therefore:
+If that result is DOM-specific, have the runtime extension return an `extension:<name>` view and install the corresponding renderer with `extensionRenderersPlugin`. The full bridge is therefore:
 
 ```text
 story macro

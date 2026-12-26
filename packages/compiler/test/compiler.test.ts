@@ -62,6 +62,31 @@ END`;
   }
 });
 
+test('StoryTitle and StoryData are ordinary routes in both IR and generated ESM', async () => {
+  const source = `---
+metadata:
+  title: Catalog
+---
+:: Start [start]
+[[StoryTitle]]
+:: StoryTitle
+[[StoryData]]
+:: StoryData
+Page text`;
+  const result = compiled(source);
+  assert.deepEqual(result.story.metadata, { title: 'Catalog' });
+  const emitted = await emittedStory(source);
+  try {
+    for (const instance of [new Story(result.story).start(), emitted.story]) {
+      click(instance, 'StoryTitle');
+      click(instance, 'StoryData');
+      assert.equal(text(instance.view), 'Page text');
+    }
+  } finally {
+    await emitted.dispose();
+  }
+});
+
 test('ESM evaluator handles arrow functions, optional chains, templates and short circuits', async () => {
   const expressions = [
     '$items.map(x => x * 2).join(",")',

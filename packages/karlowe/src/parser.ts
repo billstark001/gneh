@@ -696,8 +696,6 @@ export function createKarloweMacroReader(registry: KarloweLowerings = createKarl
   };
 }
 
-export const readKarlowe: SpecialReader = createKarloweMacroReader();
-
 export function extendKarloweParagraph(source: string, start: number, initialEnd: number): number {
   let end = initialEnd;
   let cursor = start;

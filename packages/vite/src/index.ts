@@ -11,39 +11,23 @@ export interface GnehViteOptions {
 
 const viteAssetQueries = ['raw', 'url', 'worker', 'sharedworker', 'inline'];
 
-function request(id: string): { file: string; params: URLSearchParams } {
+function storyRequest(id: string, extensions: ReadonlyMap<string, DialectFrontend>) {
   const query = id.indexOf('?');
-  return {
-    file: query < 0 ? id : id.slice(0, query),
-    params: new URLSearchParams(query < 0 ? '' : id.slice(query + 1)),
-  };
-}
-
-function dialectFor(file: string, dialects: readonly DialectFrontend[]): DialectFrontend | undefined {
+  if (query >= 0) {
+    const params = new URLSearchParams(id.slice(query + 1));
+    if (viteAssetQueries.some((key) => params.has(key))) return;
+  }
+  const file = query < 0 ? id : id.slice(0, query);
   const lower = file.toLowerCase();
-  return dialects.find((frontend) =>
-    frontend.extensions.some((extension) => lower.endsWith('.' + extension.toLowerCase().replace(/^\./, ''))),
-  );
-}
-
-function isStoryRequest(id: string, dialects: readonly DialectFrontend[]): boolean {
-  const { file, params } = request(id);
-  if (viteAssetQueries.some((query) => params.has(query))) return false;
-  return Boolean(dialectFor(file, dialects));
-}
-
-function requestedDialect(id: string, dialects: readonly DialectFrontend[]): DialectFrontend | undefined {
-  const { file } = request(id);
-  const native = dialectFor(file, dialects);
-  if (native) return native;
-  return undefined;
+  for (const [extension, frontend] of extensions)
+    if (lower.endsWith('.' + extension)) return { file, dialect: frontend.dialect };
 }
 
 /** Transform only story modules imported explicitly by application code. */
 export function gneh(options: GnehViteOptions): Plugin {
   if (!options?.dialects?.length) throw new Error('gneh requires at least one explicitly registered dialect.');
   const dialectNames = new Set<string>();
-  const extensions = new Set<string>();
+  const extensions = new Map<string, DialectFrontend>();
   for (const frontend of options.dialects) {
     if (dialectNames.has(frontend.dialect))
       throw new Error(`gneh dialect ${JSON.stringify(frontend.dialect)} is registered more than once.`);
@@ -55,20 +39,21 @@ export function gneh(options: GnehViteOptions): Plugin {
       if (!extension) throw new Error(`gneh dialect ${JSON.stringify(frontend.dialect)} has an empty extension.`);
       if (extensions.has(extension))
         throw new Error(`gneh extension ${JSON.stringify(extension)} has multiple owners.`);
-      extensions.add(extension);
+      extensions.set(extension, frontend);
     }
   }
   return {
     name: 'gneh',
     enforce: 'pre',
     async load(id) {
-      if (isStoryRequest(id, options.dialects)) return await fs.readFile(request(id).file, 'utf8');
+      const request = storyRequest(id, extensions);
+      if (request) return await fs.readFile(request.file, 'utf8');
     },
     async transform(code, id) {
-      if (!isStoryRequest(id, options.dialects)) return;
-      const { file } = request(id);
-      const frontend = requestedDialect(id, options.dialects);
-      const parsed = parseSource(code, file, frontend?.dialect, { dialects: options.dialects });
+      const request = storyRequest(id, extensions);
+      if (!request) return;
+      const { file, dialect } = request;
+      const parsed = parseSource(code, file, dialect, { dialects: options.dialects });
       assertValid(parsed);
       const unresolved = parsed.passages
         .flatMap((passage) => passage.capabilities)
@@ -87,5 +72,3 @@ export function gneh(options: GnehViteOptions): Plugin {
     },
   };
 }
-
-export default gneh;

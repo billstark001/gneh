@@ -184,3 +184,68 @@ test('committed state survives observer errors and Story cleanup runs once after
   assert.deepEqual(log, ['action', 'frame', 'story']);
   assert.throws(() => s.onDispose(() => {}), { code: 'STORY_DISPOSED' });
 });
+
+test('an unavailable traversal leaves other work in the action intact', () => {
+  const s = new Story(compiled('{{ $n }}').story, { state: { n: 0 } }).start();
+  const log: string[] = [];
+  s.onCommit(({ kind }) => log.push(kind));
+  s.mutate((state) => {
+    state.n = 1;
+    assert.equal(s.undo(), false);
+  });
+  assert.equal(text(s.view), '1');
+  assert.deepEqual(log, ['action']);
+  assert.equal(s.undo(), true);
+  assert.equal(text(s.view), '0');
+  s.mutate(() => {
+    assert.equal(s.undo(), false);
+  });
+  assert.equal(s.canUndo, false);
+  assert.equal(s.canRedo, true);
+});
+
+test('a view observer cannot accidentally attach a failed reentrant action to the committing queue', () => {
+  const writes: string[] = [];
+  const home = definePassage({ id: 'A', render: () => 'A' });
+  const other = definePassage({
+    id: 'B',
+    enter(ctx) {
+      ctx.host('save');
+      throw new Error('broken entry');
+    },
+    render: () => [],
+  });
+  const s = new Story(definePassages(home, other), {
+    entry: 'A',
+    host(op, _, current, tx) {
+      tx!.afterCommit(() => writes.push(op));
+    },
+  });
+  s.subscribe(() => {
+    if (s.state.edited) assert.throws(() => s.navigate(other), { code: 'STORY_REENTRY' });
+  });
+  s.mutate((state) => {
+    state.edited = true;
+  });
+  assert.deepEqual(writes, []);
+  assert.equal(s.current, 'A');
+  assert.equal(s.state.edited, true);
+});
+
+test('a disposed Story cannot restart or publish new effects', () => {
+  const s = new Story(compiled('Hello').story);
+  const save = s.save();
+  s.dispose();
+  for (const operation of [
+    () => s.start(),
+    () => s.subscribe(() => {}),
+    () => s.save(),
+    () => s.reset(),
+    () => s.load(save),
+    () => s.mutate(() => {}),
+    () => s.view,
+  ]) {
+    assert.throws(operation, { code: 'STORY_DISPOSED' });
+  }
+  s.dispose();
+});

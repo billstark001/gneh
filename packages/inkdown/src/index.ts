@@ -5,7 +5,7 @@ import { parseExpression } from '@gneh/expression';
 import { createInkdownDirectiveReader, createInkdownLowerings, type InkdownLowerings } from './directives.js';
 import { inkdownMarkup } from './markup.js';
 
-export { createInkdownDirectiveReader, createInkdownLowerings, readInkdownDirective } from './directives.js';
+export { createInkdownDirectiveReader, createInkdownLowerings } from './directives.js';
 
 export type { InkdownLowerings, InkdownMacroToken } from './directives.js';
 

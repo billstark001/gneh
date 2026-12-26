@@ -96,10 +96,6 @@ function capabilities(ctx: EvaluationContext, scope: Scope): Record<string, unkn
     random,
     either: (...values: unknown[]) => values[random(0, values.length - 1)],
     ...ctx.bindings,
-    gnehCallableValue: (id: string) => {
-      invariant(ctx.makeCallable, 'E_CALLABLE', 'Callable construction is unavailable in this expression context.');
-      return ctx.makeCallable(id, scope);
-    },
     gnehRegistry: (name: string) => ctx.bindings[safeKey(name)],
     gnehCallValue: (value: unknown, ...args: unknown[]) => {
       invariant(ctx.invokeValueCallable, 'E_CALLABLE', 'Value callable invocation is unavailable.');

@@ -1,11 +1,9 @@
-/** Stable public Sugarcast frontend API. */
 export {
   createSugarcastMacroReader,
   createSugarcastLowerings,
   parseSugarcast,
   parseSugarcastCST,
   readSugarcastBlock,
-  readSugarcast,
   readSugarcastMacro,
 } from './parser.js';
 

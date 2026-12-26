@@ -1,4 +1,4 @@
-export { createDOMRenderer, DOMRenderer } from './renderer.js';
+export { DOMRenderer } from './renderer.js';
 export { DOMRuleRegistry } from './registry.js';
 export { safeURL } from './safe-url.js';
 export {
@@ -20,7 +20,7 @@ export { imageFeature, linkFeature } from './features/resources.js';
 export { coreDOM } from './plugins/core.js';
 export { interactionDOM } from './plugins/interaction.js';
 export { controlsDOM } from './plugins/controls.js';
-export { presentationDOM } from './plugins/presentation.js';
+export { presentationDOM, sectionDOM } from './plugins/presentation.js';
 export { extensionRenderersPlugin } from './plugins/extensions.js';
 export { defaultDOMPlugins } from './plugins/default.js';
 export type {

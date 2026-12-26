@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-/** Stable LSP entrypoint; protocol and transport are independently testable. */
 export * from './server.js';
 
 export * from './transport.js';

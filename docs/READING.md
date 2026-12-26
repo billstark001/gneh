@@ -147,6 +147,6 @@ The first `save()` starts a lazy Story so that it captures the actual first beat
 
 Saves include the reading trail, JSON locals, lexical slots, loop snapshots, crossed suspensions and bounded timeline history. Changing the projection alone is safe. Loading a different execution plan (segmentation, reading policy, roles, grouping or default intent) fails before applying the save. Start a fresh Story for those changes. Source offsets do not identify pauses. Structural edits to a work still require an application migration policy.
 
-See [Work identity and save compatibility](WORK_IDENTITY.md) for stable IDs, versions and legacy saves.
+See [Work identity and save compatibility](WORK_IDENTITY.md) for work IDs, versions and execution keys.
 
 See [Story lifecycle](LIFECYCLE.md) for route entry, commit observation and cleanup.

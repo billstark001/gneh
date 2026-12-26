@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Story lifecycle and development API changes
+
+- Install [route, commit and disposal listeners](docs/LIFECYCLE.md) on each Story. Host effects receive a transaction handle for writes that must wait until commit. Disposing a Story is final.
+- Give the application a [work ID](docs/WORK_IDENTITY.md) with `work.id`. The optional `work.saveVersion` defaults to 1 at construction. Saves require `saveVersion` and `executionKey`. Recreate or explicitly migrate saves from earlier development builds.
+- `StoryTitle` and `StoryData` are ordinary native passages. Supply initial state through compiler or Story options. Use the named `gneh` import from `@gneh/vite` and the dialect reader factories.
+- Construct `new DOMRenderer()` and register custom extensions through `plugins`. Use `sectionDOM(...names)` for containers and `extensionRenderersPlugin(renderers)` for widgets. Missing rules raise `DOM_UNSUPPORTED_VIEW`.
+
 ### Reading and navigation
 
 - Inkdown, Karlowe and Sugarcast share reading boundaries (`~>`), joins (`~+`), references (`[[? Target]]`) and decisions (`[[! Target]]`).

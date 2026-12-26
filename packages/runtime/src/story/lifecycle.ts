@@ -54,18 +54,22 @@ export class StoryLifecycle {
 
   constructor(private readonly event: (kind: CommitKind) => CommitEvent) {}
 
+  assertOpen(): void {
+    invariant(!this.disposed, 'STORY_DISPOSED', 'This Story has been disposed.');
+  }
+
   beforeRouteEnter(listener: Listener<RouteEnterEvent>): () => void {
-    invariant(!this.disposed, 'STORY_DISPOSED', 'Cannot register an entry handler after disposal.');
+    this.assertOpen();
     return listen(this.entries, listener);
   }
 
   onCommit(listener: Listener<CommitEvent>): () => void {
-    invariant(!this.disposed, 'STORY_DISPOSED', 'Cannot observe commits after disposal.');
+    this.assertOpen();
     return listen(this.commits, listener);
   }
 
   onDispose(cleanup: () => void): () => void {
-    invariant(!this.disposed, 'STORY_DISPOSED', 'Cannot register a cleanup after disposal.');
+    this.assertOpen();
     this.cleanups.add(cleanup);
     return () => {
       this.cleanups.delete(cleanup);
@@ -88,9 +92,17 @@ export class StoryLifecycle {
   }
 
   run<T>(kind: CommitKind, execute: (operation: Operation) => T): T {
+    this.assertOpen();
+    // Nested actions already share their caller's draft. The only operation
+    // allowed to start here before commit is an explicit replacement restore.
+    invariant(
+      !this.scope?.current,
+      'STORY_REENTRY',
+      'Start follow-up operations from onCommit, outside view delivery.',
+    );
     const outer = !this.scope;
     const scope = (this.scope ??= {});
-    const operation = (scope.current ??= { kind });
+    const operation = (scope.current = { kind });
     let jobs: (() => void)[] | undefined;
     let result: T;
     try {
@@ -114,11 +126,11 @@ export class StoryLifecycle {
     return result;
   }
 
-  dispose(): void {
+  dispose(release: () => void): void {
     if (this.disposed) return;
+    invariant(!this.scope, 'STORY_REENTRY', 'Dispose the Story outside an active operation.');
     this.disposed = true;
-    this.supersede();
-    const cleanups = [...this.cleanups];
+    const cleanups = [release, ...this.cleanups];
     this.entries.clear();
     this.commits.clear();
     this.cleanups.clear();

@@ -15,15 +15,15 @@ The default interaction plugin uses buttons for decisions and anchors for refere
 - `plugins/core.ts`: semantic content mapped to default HTML elements.
 - `plugins/interaction.ts` handles regions, references, decisions and action buttons.
 - `plugins/controls.ts`: exact `control:select` and `control:checkbox` implementations.
-- `plugins/presentation.ts`: built-in presentation extensions and unsupported handling.
-- `plugins/extensions.ts`: compatibility adapter for the previous extension renderer map.
+- `plugins/presentation.ts`: built-in presentation extensions and named sections.
+- `plugins/extensions.ts`: a plugin for widgets with their own DOM lifecycle.
 
 ## Default use
 
 ```ts
-import { createDOMRenderer } from '@gneh/renderer-dom';
+import { DOMRenderer } from '@gneh/renderer-dom';
 
-const renderer = createDOMRenderer();
+const renderer = new DOMRenderer();
 ```
 
 The default renderer is assembled from `coreDOM()`, `interactionDOM()`, `controlsDOM()`, and `presentationDOM()`.
@@ -33,7 +33,7 @@ The default renderer is assembled from `coreDOM()`, `interactionDOM()`, `control
 Later plugins win, so application-specific presentation can replace a default without changing reconciliation.
 
 ```ts
-import { createDOMRenderer, elementRule, metadataFeature, type DOMPlugin } from '@gneh/renderer-dom';
+import { DOMRenderer, elementRule, metadataFeature, type DOMPlugin } from '@gneh/renderer-dom';
 
 const applicationDOM: DOMPlugin = {
   name: 'application',
@@ -47,7 +47,7 @@ const applicationDOM: DOMPlugin = {
   ],
 };
 
-const renderer = createDOMRenderer({ plugins: [applicationDOM] });
+const renderer = new DOMRenderer({ plugins: [applicationDOM] });
 ```
 
 ## Build a minimal renderer
@@ -61,8 +61,16 @@ const renderer = new DOMRenderer({
 });
 ```
 
-The old `extensions` option remains supported and is translated into a plugin internally. New code can use `extensionRenderersPlugin()` explicitly or define ordinary `DOMRule` plugins.
+## Register project extensions
 
-DOM shape is part of reconciliation identity, so changes to heading level and list ordering recreate the correct HTML element. Unknown `control:*` kinds raise `DOM_UNSUPPORTED_VIEW`; void elements do not accept reconciled children. Event listeners are attached once and disposed explicitly.
+Use `sectionDOM` to render named story containers as sections with a `data-extension` attribute. Use `extensionRenderersPlugin` for widgets with their own mount, update and disposal logic. See [DOM behaviors](../../docs/DOM_BEHAVIORS.md) for an example.
+
+```ts
+import { DOMRenderer, sectionDOM } from '@gneh/renderer-dom';
+
+const renderer = new DOMRenderer({ plugins: [sectionDOM('chapter', 'callout')] });
+```
+
+DOM shape is part of reconciliation identity, so changes to heading level and list ordering recreate the correct HTML element. Unregistered view kinds, including unknown extensions, raise `DOM_UNSUPPORTED_VIEW`. Void elements do not accept reconciled children. Event listeners are attached once and disposed explicitly.
 
 Part of gneh 0.1.0. This is a source-workspace package; build with `pnpm build` at the workspace root. Its public entry exports ESM plus TypeScript declarations. New gneh code is MIT licensed.

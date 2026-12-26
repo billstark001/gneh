@@ -2,7 +2,8 @@ import { Story, type PassageSet, type StoryOptions, type Transaction } from '@gn
 import { work } from './work';
 
 export function storageKey(story: Story, name: string): string {
-  return `gneh:${JSON.stringify(story.work?.id)}:${name}`;
+  if (!story.work) throw new Error('Persistent slots require a work ID.');
+  return `gneh:${JSON.stringify(story.work.id)}:${name}`;
 }
 
 function browserHost(operation: string, args: readonly unknown[], story: Story, tx?: Transaction): unknown {

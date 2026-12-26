@@ -10,6 +10,11 @@ import {
 } from '../dist/index.js';
 
 describe('@gneh/expression', () => {
+  test('leaves effect construction to the dialects', async () => {
+    const api = await import('../dist/index.js');
+    expect('expressionEffect' in api).toBe(false);
+  });
+
   test('parses state and lexical identifiers into restricted ESTree', () => {
     const expression = parseExpression('$hp + bonus');
     expect(expression.ast).toMatchObject({

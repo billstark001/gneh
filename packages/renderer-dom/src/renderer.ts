@@ -1,5 +1,4 @@
 import { GnehError, type Renderer, type View } from '@gneh/core';
-import { extensionRenderersPlugin } from './plugins/extensions.js';
 import { defaultDOMPlugins } from './plugins/default.js';
 import { DOMRuleRegistry } from './registry.js';
 import type { DOMBinding, DOMChildHost, DOMMount, DOMOptions } from './types.js';
@@ -23,11 +22,7 @@ export class DOMRenderer implements Renderer<HTMLElement, DOMMount> {
   private readonly onError: (error: unknown) => void;
 
   constructor(options: DOMOptions = {}) {
-    const plugins = [
-      ...(options.includeDefaults === false ? [] : defaultDOMPlugins({ unsupported: options.unsupported })),
-      ...(options.extensions ? [extensionRenderersPlugin(options.extensions)] : []),
-      ...(options.plugins ?? []),
-    ];
+    const plugins = [...(options.includeDefaults === false ? [] : defaultDOMPlugins()), ...(options.plugins ?? [])];
 
     this.registry = new DOMRuleRegistry(plugins);
     this.onError =
@@ -131,5 +126,3 @@ export class DOMRenderer implements Renderer<HTMLElement, DOMMount> {
     record.binding.node.parentNode?.removeChild(record.binding.node);
   }
 }
-
-export const createDOMRenderer = (options?: DOMOptions): DOMRenderer => new DOMRenderer(options);

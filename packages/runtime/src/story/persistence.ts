@@ -135,7 +135,7 @@ export function resolveWork(work?: WorkDefinition): Readonly<Required<WorkDefini
 
 export function readSave(
   source: string,
-  identity: string,
+  executionKey: string,
   work: Readonly<Required<WorkDefinition>> | undefined,
   resolve: (id: string) => unknown,
 ): SaveData {
@@ -153,9 +153,12 @@ export function readSave(
   const data = parsed as SaveData;
   invariant(data.abi === ABI_VERSION, 'SAVE_ABI', 'The save uses an incompatible runtime ABI.');
   invariant(data.storyId === work?.id, 'SAVE_STORY', 'The save belongs to a different work.');
-  if (data.saveVersion === undefined) data.saveVersion = 1;
   invariant(data.saveVersion === (work?.saveVersion ?? 1), 'SAVE_VERSION', 'The save schema version does not match.');
-  invariant(data.story === identity, 'SAVE_EXECUTION', 'The saved passage IDs or execution settings differ.');
+  invariant(
+    data.executionKey === executionKey,
+    'SAVE_EXECUTION',
+    'The saved passage IDs or execution settings differ.',
+  );
   invariant(Array.isArray(data.past) && Array.isArray(data.future), 'SAVE_HISTORY', 'Invalid save history.');
   for (const snapshot of [...data.past, ...data.future, data.present]) validateSnapshot(snapshot, resolve);
   return data;

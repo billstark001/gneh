@@ -14,13 +14,6 @@ export function coreDOM(): DOMPlugin {
   return {
     name: 'core',
     rules: [
-      elementRule({
-        id: 'core:fallback',
-        match: (view) =>
-          view.kind !== 'text' && !view.kind.startsWith('control:') && !view.kind.startsWith('extension:'),
-        tag: 'div',
-        features: [metadata],
-      }),
       kindElementRule('paragraph', 'p', [metadata]),
       kindElementRule('bold', 'b', [metadata]),
       kindElementRule('italic', 'i', [metadata]),

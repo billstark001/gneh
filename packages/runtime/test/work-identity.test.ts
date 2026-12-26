@@ -21,7 +21,7 @@ test('the application supplies stable work identity separately from passage IDs 
 
   const other = story('Unrelated story', 'inkdown', { work, state: { lives: 3 } });
   const before = other.save();
-  assert.equal(JSON.parse(before).story, data.story);
+  assert.equal(JSON.parse(before).executionKey, data.executionKey);
   assert.throws(() => other.load(saved), { code: 'SAVE_STORY' });
   assert.equal(other.save(), before);
 });
@@ -41,7 +41,8 @@ test('a failed compatibility check leaves the current reading position and both 
     [{ saveVersion: 1 }, 'SAVE_VERSION'],
     [{ saveVersion: undefined }, 'SAVE_VERSION'],
     [{ saveVersion: '2' }, 'SAVE_VERSION'],
-    [{ story: 'different execution plan' }, 'SAVE_EXECUTION'],
+    [{ executionKey: 'different execution plan' }, 'SAVE_EXECUTION'],
+    [{ executionKey: undefined, story: data.executionKey }, 'SAVE_EXECUTION'],
   ]) {
     const incompatible = JSON.stringify({ ...data, ...override });
     assert.throws(() => s.load(incompatible), { code });
@@ -51,22 +52,22 @@ test('a failed compatibility check leaves the current reading position and both 
   assert.equal(text(s.view), 'ABC');
 });
 
-test('missing versions default to 1 and anonymous saves only load into anonymous stories', () => {
+test('version defaults apply at construction only, and anonymous saves require an anonymous Story', () => {
   const anonymous = story('Start');
   const identified = story('Start', 'inkdown', { work: { id: 'harbor' } });
   assert.equal(anonymous.work, undefined);
   assert.deepEqual(identified.work, { id: 'harbor', saveVersion: 1 });
-  const legacy = JSON.parse(anonymous.save());
-  assert.equal(Object.hasOwn(legacy, 'storyId'), false);
-  assert.equal(legacy.saveVersion, 1);
-  delete legacy.saveVersion;
-  anonymous.load(JSON.stringify(legacy));
-  assert.equal(JSON.parse(anonymous.save()).saveVersion, 1);
-  assert.throws(() => identified.load(JSON.stringify(legacy)), { code: 'SAVE_STORY' });
+  assert.equal(Object.hasOwn(JSON.parse(anonymous.save()), 'storyId'), false);
+  assert.throws(() => identified.load(anonymous.save()), { code: 'SAVE_STORY' });
   assert.throws(() => anonymous.load(identified.save()), { code: 'SAVE_STORY' });
-  const named = { ...legacy, storyId: 'harbor' };
-  identified.load(JSON.stringify(named));
-  assert.throws(() => identified.load(JSON.stringify({ ...named, saveVersion: null })), { code: 'SAVE_VERSION' });
+  for (const source of [anonymous, identified]) {
+    const data = JSON.parse(source.save());
+    assert.equal(data.saveVersion, 1);
+    source.load(JSON.stringify(data));
+    for (const saveVersion of [undefined, null]) {
+      assert.throws(() => source.load(JSON.stringify({ ...data, saveVersion })), { code: 'SAVE_VERSION' });
+    }
+  }
 });
 
 test('invalid work definitions fail at construction', () => {

@@ -10,7 +10,8 @@ export function extensionRenderersPlugin(extensions: Readonly<Record<string, Ext
         id: 'extension-renderers',
         match(view) {
           if (!view.kind.startsWith('extension:')) return false;
-          return typeof extensions[view.kind.slice(10)] === 'function';
+          const name = view.kind.slice(10);
+          return Object.hasOwn(extensions, name) && typeof extensions[name] === 'function';
         },
         shape: (view) => view.kind,
         mount(view, context) {

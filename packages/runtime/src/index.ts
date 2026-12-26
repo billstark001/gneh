@@ -1,4 +1,3 @@
-/** Stable package entry point. */
 export { bindFragment } from './binding.js';
 export { defineAction, defineValue, defineView } from './definitions/callable.js';
 export { defineFragment, definePassage } from './definitions/fragment.js';

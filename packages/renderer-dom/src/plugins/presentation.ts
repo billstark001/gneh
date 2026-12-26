@@ -1,4 +1,3 @@
-import { GnehError, type View } from '@gneh/core';
 import { metadataFeature } from '../features/metadata.js';
 import {
   bindElementFeatures,
@@ -8,12 +7,6 @@ import {
   updateElementFeatures,
 } from '../rules.js';
 import type { DOMPlugin, DOMRule } from '../types.js';
-
-const sectionExtensions = new Set(['box', 'scene', 'note', 'choice-group', 'status']);
-
-function extensionName(view: View): string {
-  return view.kind.startsWith('extension:') ? view.kind.slice(10) : '';
-}
 
 function presentationStyleFeature(): ElementFeature {
   return {
@@ -60,28 +53,31 @@ function presentationStyleFeature(): ElementFeature {
   };
 }
 
-function sectionExtensionRule(id: string, match: (name: string) => boolean): DOMRule {
-  return {
-    id,
-    match: (view) => view.kind.startsWith('extension:') && match(extensionName(view)),
+function sectionRule(names: readonly string[]): DOMRule {
+  const kinds = new Set(names.map((name) => 'extension:' + name));
+  return elementRule({
+    id: 'extension:section',
+    match: (view) => kinds.has(view.kind),
     shape: (view) => view.kind,
-    mount(view, context) {
-      const element = context.document.createElement('section');
-      const bindings = bindElementFeatures(element, context, [metadataFeature()]);
+    tag: 'section',
+    features: [
+      metadataFeature(),
+      {
+        attach(element) {
+          return {
+            update(view) {
+              element.dataset.extension = view.kind.slice(10);
+            },
+          };
+        },
+      },
+    ],
+  });
+}
 
-      return {
-        node: element,
-        childrenHost: element,
-        update(next, previous) {
-          element.dataset.extension = extensionName(next);
-          updateElementFeatures(bindings, next, previous);
-        },
-        dispose() {
-          disposeElementFeatures(bindings);
-        },
-      };
-    },
-  };
+/** Render explicitly named story containers as sections with a data-extension attribute. */
+export function sectionDOM(...names: string[]): DOMPlugin {
+  return { name: 'sections', rules: [sectionRule(names)] };
 }
 
 function dialogueRule(): DOMRule {
@@ -113,30 +109,11 @@ function dialogueRule(): DOMRule {
   };
 }
 
-function unsupportedExtensionRule(unsupported: 'fallback' | 'error'): DOMRule {
-  if (unsupported === 'fallback') {
-    return sectionExtensionRule('extension:fallback', () => true);
-  }
-
-  return {
-    id: 'extension:unsupported',
-    match: (view) => view.kind.startsWith('extension:'),
-    shape: (view) => view.kind,
-    mount(view) {
-      const name = extensionName(view);
-      throw new GnehError('PRESENTATION_UNSUPPORTED', `No DOM presenter registered for ${name}`);
-    },
-  };
-}
-
-export function presentationDOM(options: { unsupported?: 'fallback' | 'error' } = {}): DOMPlugin {
-  const unsupported = options.unsupported ?? 'fallback';
-
+export function presentationDOM(): DOMPlugin {
   return {
     name: 'presentation',
     rules: [
-      unsupportedExtensionRule(unsupported),
-      sectionExtensionRule('extension:section', (name) => sectionExtensions.has(name)),
+      sectionRule(['box', 'scene', 'note', 'choice-group', 'status']),
       dialogueRule(),
       elementRule({
         id: 'extension:presentation',

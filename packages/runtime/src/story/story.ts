@@ -54,7 +54,7 @@ const maxSteps = 100000;
 export class Story {
   readonly live: boolean;
   private readonly options: Readonly<StoryOptions & { work?: Required<WorkDefinition> }>;
-  private readonly identity: string;
+  private readonly executionKey: string;
   private readonly policies = new WeakMap<AnyFragment, ResolvedBehavior>();
   private readonly browsing = new ReferenceHistory();
   readonly #contextHooks: ContextRuntimeHooks;
@@ -85,7 +85,7 @@ export class Story {
   private frameSerial = 0;
   private past: Snapshot[] = [];
   private future: Snapshot[] = [];
-  private transactionDepth = 0;
+  private activeAction?: { missedTraversal: boolean };
   private rendering = false;
   private started = false;
   private skipEnter = false;
@@ -139,7 +139,7 @@ export class Story {
       if (!plans.has(key)) plans.set(key, []);
       plans.get(key)!.push(id);
     }
-    this.identity = JSON.stringify([...plans]);
+    this.executionKey = JSON.stringify([...plans]);
     this.seed = (options.seed ?? 123456789) >>> 0;
     const host = this.options.host;
     this.#contextHooks = {
@@ -221,6 +221,7 @@ export class Story {
   }
 
   register(fragment: AnyFragment): void {
+    this.lifecycle.assertOpen();
     invariant(isPassage(fragment), 'FRAGMENT_ABI', 'Expected a branded gneh Passage.');
     const existing = this.passageRegistry.get(fragment.id);
     if (existing === fragment) return;
@@ -256,6 +257,7 @@ export class Story {
   }
 
   start(): this {
+    this.lifecycle.assertOpen();
     if (!this.started) {
       this.lifecycle.run('start', () => {
         const before = this.snapshot();
@@ -476,7 +478,7 @@ export class Story {
     invariant(frame.declaredRegions.has(name), 'REGION_MISSING', 'Region is no longer visible.');
     update();
     if (this.rendering) this.newFrames = true;
-    else if (!this.transactionDepth) this.refresh();
+    else if (!this.activeAction) this.refresh();
   }
 
   /** Root-scoped lookup. Nested fragment regions stay private to their own context. */
@@ -600,7 +602,7 @@ export class Story {
   }
   private browse(direction: 'push' | 'back' | 'forward', next?: ReadingPosition): void {
     invariant(
-      !this.rendering && !this.transactionDepth && !this.settingUp,
+      !this.rendering && !this.activeAction && !this.settingUp,
       'REFERENCE_PHASE',
       'References must be opened outside a render or action.',
     );
@@ -685,7 +687,7 @@ export class Story {
       'RENDER_EFFECT',
       'Navigation and mutations cannot occur while rendering.',
     );
-    if (this.transactionDepth) {
+    if (this.activeAction) {
       action();
       return;
     }
@@ -698,11 +700,12 @@ export class Story {
       const readingReference = type === 'resume' && before.reference && this.activeFlow?.reading;
       this.values = cloneState(this.values);
       this.steps = 0;
-      this.transactionDepth++;
+      const draft = { missedTraversal: false };
+      this.activeAction = draft;
       try {
         action();
         assertJson(this.values);
-        this.transactionDepth--;
+        this.activeAction = undefined;
         if (this.flushRestore()) return;
         const decision = this.followRoute();
         // A resume or action may reach an authored redirect during evaluation.
@@ -710,6 +713,10 @@ export class Story {
         this.refresh(decision ? 'replace' : undefined, (navigated) => {
           const kind = navigated || type === 'navigate' ? 'decision' : type;
           operation.kind = kind;
+          // An unavailable Undo button alone must not create its own undo point.
+          // Other edits in the same action still settle and branch normally.
+          if (kind === 'action' && draft.missedTraversal && JSON.stringify(before) === JSON.stringify(this.snapshot()))
+            return;
           if (checkpoints.includes(kind)) {
             this.past.push(before);
             if (this.past.length > (this.options.history?.limit ?? 100)) this.past.shift();
@@ -718,7 +725,7 @@ export class Story {
         });
         this.trace(type);
       } catch (error) {
-        this.transactionDepth = 0;
+        this.activeAction = undefined;
         this.rollback(rollback, true);
         throw error;
       }
@@ -838,7 +845,7 @@ export class Story {
   // frames. The restore itself owns the history stacks and the notification.
   private deferRestore(operation: () => void): boolean {
     invariant(!this.settingUp && !this.skipEnter, 'RESTORE_PHASE', 'Cannot restore while rebuilding a story.');
-    if (!this.rendering && !this.transactionDepth) return false;
+    if (!this.rendering && !this.activeAction) return false;
     this.pendingRestore = operation;
     return true;
   }
@@ -852,9 +859,11 @@ export class Story {
     return true;
   }
   private traverse(from: Snapshot[], to: Snapshot[]): boolean {
-    // An unavailable host undo/redo must not checkpoint its own button click.
-    if (!from.length && !this.transactionDepth) return false;
-    if (this.deferRestore(() => this.traverse(from, to))) return from.length > 0;
+    if (!from.length) {
+      if (this.activeAction) this.activeAction.missedTraversal = true;
+      return false;
+    }
+    if (this.deferRestore(() => this.traverse(from, to))) return true;
     return this.lifecycle.run(from === this.past ? 'undo' : 'redo', () => {
       const rollback = this.checkpoint();
       try {
@@ -881,7 +890,7 @@ export class Story {
       abi: ABI_VERSION,
       storyId: this.work?.id,
       saveVersion: this.work?.saveVersion ?? 1,
-      story: this.identity,
+      executionKey: this.executionKey,
       present: this.snapshot(),
       past: this.past,
       future: this.future,
@@ -890,7 +899,7 @@ export class Story {
   }
   load(source: string): void {
     if (this.deferRestore(() => this.load(source))) return;
-    const data = readSave(source, this.identity, this.work, (id) => this.resolve(id));
+    const data = readSave(source, this.executionKey, this.work, (id) => this.resolve(id));
     for (const snapshot of [...data.past, data.present, ...data.future])
       for (const position of [snapshot, ...snapshot.back, ...snapshot.forward])
         if (position.reference) this.href(position.current, position.props);
@@ -946,13 +955,15 @@ export class Story {
     return new Map(this.registry);
   }
   dispose(): void {
-    this.resetFrames();
-    this.resetSetupFrames();
-    this.registry.clear();
-    this.restoredContinuations.clear();
-    this.activeFlow = undefined;
-    this.listeners.clear();
-    this.currentView = [];
-    this.lifecycle.dispose();
+    this.lifecycle.dispose(() => {
+      this.started = false;
+      this.resetFrames();
+      this.resetSetupFrames();
+      this.registry.clear();
+      this.restoredContinuations.clear();
+      this.activeFlow = undefined;
+      this.listeners.clear();
+      this.currentView = [];
+    });
   }
 }

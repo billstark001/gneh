@@ -22,6 +22,12 @@ test('dialect frontends do not expose aliases or interpret Inkdown directives', 
   assert.equal('createInkdownMacroRegistry' in inkdown, false);
   assert.equal('createKarloweMacroRegistry' in karlowe, false);
   assert.equal('createSugarcastMacroRegistry' in sugarcast, false);
+  assert.equal('readInkdownDirective' in inkdown, false);
+  assert.equal('readKarlowe' in karlowe, false);
+  assert.equal('readSugarcast' in sugarcast, false);
+  assert.notEqual(inkdown.createInkdownDirectiveReader(), inkdown.createInkdownDirectiveReader());
+  assert.notEqual(karlowe.createKarloweMacroReader(), karlowe.createKarloweMacroReader());
+  assert.notEqual(sugarcast.createSugarcastMacroReader(), sugarcast.createSugarcastMacroReader());
 
   for (const dialect of ['karlowe', 'sugarcast']) {
     const result = compiled('@action change { $value = 2; }\n@if ($value) { changed }', dialect);
@@ -96,6 +102,19 @@ resolved`;
   assert.ok(
     compileSource(source.replace('-> RealCard', '-> Card')).diagnostics.some((d) => d.code === 'PASSAGE_MISSING'),
   );
+});
+
+test('passage state metadata stays local across all dialects', () => {
+  const source = `:: Start [start]
+Here
+:: Other {"state":{"coins":10}}
+There`;
+  for (const dialect of ['inkdown', 'karlowe', 'sugarcast']) {
+    const result = compiled(source, dialect);
+    assert.deepEqual(result.passages[1].metadata.state, { coins: 10 });
+    assert.deepEqual(result.story.state, {});
+    assert.deepEqual(compiled(source, dialect, { state: { coins: 1 } }).story.state, { coins: 1 });
+  }
 });
 
 test('unknown fragment references fail at compile time', () => {

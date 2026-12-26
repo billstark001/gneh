@@ -39,8 +39,6 @@ export interface DOMOptions {
   onError?: (error: unknown) => void;
   plugins?: readonly DOMPlugin[];
   includeDefaults?: boolean;
-  extensions?: Readonly<Record<string, ExtensionRenderer>>;
-  unsupported?: 'fallback' | 'error';
 }
 
 export interface DOMMount {

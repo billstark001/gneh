@@ -667,8 +667,6 @@ export function createSugarcastMacroReader(
   };
 }
 
-export const readSugarcast: SpecialReader = createSugarcastMacroReader();
-
 export interface SugarcastParseOptions {
   lowerings?: SugarcastLowerings;
 }

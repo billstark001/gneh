@@ -46,7 +46,7 @@ test('Vite claims only explicitly registered dialects', async () => {
   assert.equal(await transform.call({}, '(print: 1)', '/src/story.md?gneh=karlowe'), undefined);
 });
 
-test('Vite respects asset queries and dialect-owned extension aliases', async () => {
+test('Vite respects asset queries and dialect-owned extensions', async () => {
   const plugin = gneh({ dialects: [inkdown(), karlowe(), sugarcast()] });
   const transform = plugin.transform.handler ?? plugin.transform;
   const load = plugin.load.handler ?? plugin.load;
@@ -61,6 +61,21 @@ test('Vite respects asset queries and dialect-owned extension aliases', async ()
   );
   assert.match(sugar.code, /defineIRFragment/);
   assert.equal(await transform.call({}, '(print: 2)', '/src/story.md?gneh=karlowe'), undefined);
+});
+
+test('the named plugin resolves registered extensions while preserving the original file path', async () => {
+  const api = await import('../dist/index.js');
+  assert.equal('default' in api, false);
+  const frontend = { ...inkdown(), extensions: ['.Book.Page'] };
+  const plugin = gneh({ dialects: [frontend] });
+  const transform = plugin.transform.handler ?? plugin.transform;
+  const file = '/src/Chapter.book.PAGE';
+  const source = ':: Start [start]\nHello';
+  const output = await transform.call({}, source, file + '?t=123');
+  assert.deepEqual(output.map.sources, [file]);
+  assert.equal(await transform.call({}, source, file + '?t=123&raw'), undefined);
+  assert.equal(await transform.call({}, source, '/src/Chapter.inkdown'), undefined);
+  assert.throws(() => gneh({ dialects: [frontend, { ...karlowe(), extensions: ['book.page'] }] }), /multiple owners/);
 });
 
 test('Vite shares caller-owned CST-to-IR lowerings with frontend transforms', async () => {

@@ -88,10 +88,10 @@ export interface SaveData {
   abi: typeof ABI_VERSION;
   /** Stable application-supplied work ID, absent for anonymous stories. */
   storyId?: string;
-  /** Application save schema version. Legacy saves default to 1. */
+  /** Resolved application save schema version. */
   saveVersion: number;
   /** Execution compatibility key derived from passage IDs and reading plans. */
-  story: string;
+  executionKey: string;
   present: Snapshot;
   past: Snapshot[];
   future: Snapshot[];

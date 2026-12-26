@@ -78,7 +78,7 @@ The diagram omits some direct imports, but its ownership rules are strict:
 - Vite owns frontend serving, asset graphs and production builds. The CLI does not maintain a parallel web server or HTML bundler.
 - The runtime knows the renderer protocol but not the DOM renderer.
 
-This division is why `@gneh/syntax` remains a package while the three frontends are not collapsed into it. Conversely, `src/index.ts` files are kept as small stable export surfaces; implementation lives in named files such as `renderer.ts`, `project.ts`, and `directives.ts`.
+This division is why `@gneh/syntax` remains a package while the three frontends are not collapsed into it. Conversely, `src/index.ts` files are kept as small public export surfaces. Implementation lives in named files such as `renderer.ts`, `project.ts`, and `directives.ts`.
 
 Lowering registries are build configuration, not runtime ABI. Frontends register their built-ins through the same path exposed to applications; only delimiters, attached body/section structure, and dynamic Fragment calls remain parser grammar. Unknown compatibility macros become explicit `invoke` IR and cross the separately declared `RuntimeExtension` boundary. See [Syntax and runtime extensions](EXTENSIONS.md).
 
@@ -137,7 +137,7 @@ Snapshot mode can render and navigate but rejects action buttons and mutable reg
 
 The shared syntax layer emits unresolved navigation intents, explicit reading suspensions and joins. The runtime compiles a per-passage plan from the immutable source IR and resolved options. This allows one imported module to serve multiple Story instances. The planner resolves the effective intent for grouping and puts candidate suspensions before the next unit's effects. The interpreter checks these boundaries on the actual execution path. Empty branches consume no click. A grouped decision stops at the end of the available choices.
 
-Structural paths and loop keys identify continuation slots across remounts. The save identity covers passage IDs and execution settings, excluding display projection. Required suspensions always wait for their matching API. Only the outermost render projects the reached view, so pauses inside included fragments can hide earlier content. Cumulative rendering strips internal markers while preserving paragraphs.
+Structural paths and loop keys identify continuation slots across remounts. The execution key covers initial passage IDs and execution settings, excluding display projection. The application supplies the [work ID and save version](WORK_IDENTITY.md). Required suspensions always wait for their matching API. Only the outermost render projects the reached view, so pauses inside included fragments can hide earlier content. Cumulative rendering strips internal markers while preserving paragraphs.
 
 See [Reading and navigation](READING.md) for behavior settings and examples.
 

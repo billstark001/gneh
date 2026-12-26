@@ -290,5 +290,3 @@ export function createInkdownDirectiveReader(registry: InkdownLowerings = create
   return (source, index, base, parser, inline) =>
     readInkdownDirectiveWith(registry, source, index, base, parser, inline);
 }
-
-export const readInkdownDirective: SpecialReader = createInkdownDirectiveReader();

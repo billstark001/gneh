@@ -1,4 +1,4 @@
-import { bindBrowserHistory, mountStory } from '@gneh/renderer-dom';
+import { bindBrowserHistory, mountStory, sectionDOM } from '@gneh/renderer-dom';
 import { definePassages, visualNovel } from '@gneh/runtime';
 import project from '../gneh.config.json';
 import definitions from '../story/00-definitions.inkdown';
@@ -30,7 +30,8 @@ const metrics = {
   heat: document.querySelector('#metric-heat'),
   debt: document.querySelector('#metric-debt'),
 };
-const saveKey = 'gneh:no-clean-getaway:v2';
+const work = { id: 'gneh.example.no-clean-getaway' };
+const saveKey = `gneh:${work.id}:quick`;
 
 document.title = project.title;
 const passages = definePassages(definitions, arrival, theCircle, sisterShift, offer, theCall, endings, caseNotes);
@@ -40,9 +41,11 @@ const app = mountStory(content, passages, {
     ...visualNovel.flow,
     roles: { ...visualNovel.flow.roles, Chapter: 'prefix', Pulse: 'attached' },
   },
+  work,
   entry: project.entry,
   state: structuredClone(project.state),
   renderer: {
+    plugins: [sectionDOM('chapter', 'ending', 'discovery')],
     onError(error) {
       announce(error instanceof Error ? error.message : String(error), true);
     },

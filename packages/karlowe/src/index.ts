@@ -1,5 +1,4 @@
-/** Stable public Karlowe frontend API. */
-export { createKarloweMacroReader, createKarloweLowerings, readKarlowe } from './parser.js';
+export { createKarloweMacroReader, createKarloweLowerings } from './parser.js';
 export { parseKarlowe } from './source.js';
 
 export type { KarloweMacroMeta, KarloweLowerings } from './parser.js';

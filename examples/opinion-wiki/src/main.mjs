@@ -1,4 +1,4 @@
-import { bindBrowserHistory, mountStory } from '@gneh/renderer-dom';
+import { bindBrowserHistory, mountStory, sectionDOM } from '@gneh/renderer-dom';
 import { definePassages, wiki } from '@gneh/runtime';
 import 'katex/dist/katex.min.css';
 import ModelLab from './ModelLab.mjs';
@@ -26,9 +26,10 @@ const passages = definePassages(wikiPassages, ModelLab);
 const app = mountStory(host, passages, {
   ...wiki,
   navigation: { ...wiki.navigation, referenceProps: { ModelLab: ['label'] } },
+  work: { id: 'gneh.example.opinion-wiki' },
   entry: 'Primer',
   state: { completed: [], confidence: 0.25 },
-  renderer: { plugins: [latexDOM()] },
+  renderer: { plugins: [sectionDOM('topic-header', 'key-idea', 'callout', 'flow'), latexDOM()] },
 });
 
 const unbind = bindBrowserHistory(app.story);

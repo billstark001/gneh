@@ -143,30 +143,7 @@ export function compileProject(sources: SourceInput[], options: CompileOptions =
         message: `YAML imports in ${input.path} require an ESM/Vite build. Data mode cannot load JavaScript modules.`,
         span: parsed.module.primary?.span ?? { file: input.path, start: 0, end: Math.min(input.source.length, 3) },
       });
-    for (const p of parsed.passages) {
-      if (p.name === 'StoryTitle') {
-        metadata = mergeMetadata(metadata, { title: p.source.trim() });
-        continue;
-      }
-      if (p.name === 'StoryData') {
-        try {
-          const data: unknown = JSON.parse(p.source);
-          assertJson(data);
-          if (data === null || Array.isArray(data) || typeof data !== 'object')
-            throw new Error('StoryData must contain an object');
-          metadata = mergeMetadata(metadata, data);
-        } catch (e) {
-          diagnostics.push({
-            code: 'STORY_DATA',
-            severity: 'error',
-            message: (e as Error).message,
-            span: p.span,
-          });
-        }
-        continue;
-      }
-      passages.push(p);
-    }
+    for (const passage of parsed.passages) passages.push(passage);
   }
   const ids = new Map<string, PassageIR>();
   const error = (code: string, message: string, span: Span, hint?: string) =>
@@ -322,11 +299,7 @@ export function compileProject(sources: SourceInput[], options: CompileOptions =
       );
     seenSetup.add(id);
   }
-  let state = options.state ?? {};
-  if (!options.state) {
-    const declared = passages.find((p) => p.metadata.state)?.metadata.state;
-    if (declared && typeof declared === 'object' && !Array.isArray(declared)) state = declared as State;
-  }
+  const state = options.state ?? {};
   assertJson(state);
   return {
     passages,

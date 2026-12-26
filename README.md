@@ -161,7 +161,7 @@ A real `.mjs` file is standard ESM; gneh does not rewrite `$name` inside JavaScr
 | `@gneh/cli` | Diagnostics, metadata, graphs, migration, formatting, and non-Vite ESM output |
 | `@gneh/language-service`, `@gneh/lsp` | TypeScript projection and Language Server Protocol adapters |
 
-The package count follows optional dependency and runtime boundaries. Stable `src/index.ts` files only re-export named implementation modules.
+The package count follows optional dependency and runtime boundaries. Each package exposes its public API through `src/index.ts`. APIs and save formats may change during development. See [Story lifecycle](docs/LIFECYCLE.md) and [Work identity](docs/WORK_IDENTITY.md) for the current contracts.
 
 ## Documentation
 

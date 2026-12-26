@@ -128,12 +128,6 @@ export class CallableRuntime implements EffectCallableRuntime {
       get: (target, property) => {
         if (property === 'phase') return phase;
         if (property === 'state') return state;
-        if (property === 'makeCallable')
-          return (id: string, scope: Scope) => {
-            const declaration = this.declarations.get(id);
-            invariant(declaration, 'E_CALLABLE', `Unknown callable declaration: ${id}`);
-            return this.callableValue(declaration, scope);
-          };
         if (property === 'invokeValueCallable')
           return (value: unknown, args: readonly unknown[]) => this.invokeValue(value, args, enhanced);
         const value = Reflect.get(target, property, target) as unknown;
@@ -150,20 +144,6 @@ export class CallableRuntime implements EffectCallableRuntime {
 
   evaluate(expression: Expression, ctx: FragmentContext, scope: Scope): unknown {
     return evaluateExpression(expression.ast, this.context(ctx), scope);
-  }
-
-  block(body: StoryNode[], parent: Scope): Scope {
-    const scope = lexicalScope(parent);
-    for (const node of body) {
-      if (node.type !== 'callable' || !node.callable.name) continue;
-      invariant(
-        !Object.hasOwn(scope, node.callable.name),
-        'DUPLICATE_CALLABLE',
-        `Duplicate callable: ${node.callable.name}`,
-      );
-      scope[node.callable.name] = this.callableValue(node.callable, scope);
-    }
-    return scope;
   }
 
   callee(call: CallableCallIR, ctx: FragmentContext, scope: Scope): unknown {
@@ -201,7 +181,7 @@ export class CallableRuntime implements EffectCallableRuntime {
       target.invoke(...(values ?? call.args.map((argument) => this.evaluate(argument, ctx, caller))), ctx);
       return;
     }
-    const child = lexicalScope(target.environment, { __temporary: Object.create(null) as Scope });
+    const child = lexicalScope(target.environment);
     bindParameters(
       target.declaration.params,
       values ?? call.args.map((argument) => this.evaluate(argument, ctx, caller)),
@@ -220,7 +200,7 @@ export class CallableRuntime implements EffectCallableRuntime {
     invariant(target, 'E_CALLABLE', 'A value call requires an authored callable.');
     invariant(target.phase === 'value', 'E_CALLABLE_PHASE', `Cannot call a ${target.phase} callable as a value.`);
     if (isAuthoredCallable(target)) return target.invoke(...args, ctx);
-    const child = lexicalScope(target.environment, { __temporary: Object.create(null) as Scope });
+    const child = lexicalScope(target.environment);
     bindParameters(target.declaration.params, args, ctx, child);
     const body = target.declaration.body as ValueCallableBodyIR;
     const valueContext = this.context(ctx, 'value');

@@ -116,9 +116,9 @@ test('invalid save identity, props and prototype-bearing state are rejected', ()
   const s = story('Hi');
   assert.throws(() => s.load('{'), /SAVE_JSON|Invalid save JSON/);
   const data = JSON.parse(s.save());
-  data.story = 'not-this-story';
+  data.executionKey = 'not-this-story';
   assert.throws(() => s.load(JSON.stringify(data)));
-  data.story = JSON.parse(s.save()).story;
+  data.executionKey = JSON.parse(s.save()).executionKey;
   data.present.props = [];
   assert.throws(() => s.load(JSON.stringify(data)));
   data.present.props = {};

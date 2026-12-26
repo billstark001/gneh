@@ -1,4 +1,4 @@
-/** Stable compiler API grouped by phase. */
+/** Compiler API grouped by phase. */
 export * from './project.js';
 
 export * from './module.js';

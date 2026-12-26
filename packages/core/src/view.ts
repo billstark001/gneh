@@ -18,7 +18,6 @@ export interface EvaluationContext {
   readonly state: State;
   readonly bindings: Readonly<Record<string, unknown>>;
   readonly phase: EvaluationPhase;
-  makeCallable?(id: string, scope: Scope): unknown;
   invokeValueCallable?(value: unknown, args: readonly unknown[], scope: Scope): unknown;
   step(): void;
   random(min: number, max: number): number;

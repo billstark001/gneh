@@ -250,7 +250,3 @@ export function parseSugarArguments(
     return expressions;
   });
 }
-
-export function expressionEffect(expression: ExpressionNode): import('@gneh/core').EffectNode {
-  return { type: 'expression', expression };
-}

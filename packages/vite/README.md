@@ -2,7 +2,7 @@
 
 Vite transforms for explicitly imported narrative modules.
 
-No dialect is enabled implicitly. Register each authoring frontend in `vite.config.ts`:
+Import the named `gneh` plugin and register each authoring frontend in `vite.config.ts`.
 
 ```ts
 import { defineConfig } from 'vite';

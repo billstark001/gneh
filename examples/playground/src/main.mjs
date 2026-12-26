@@ -1,4 +1,4 @@
-import { bindBrowserHistory, mountStory } from '@gneh/renderer-dom';
+import { bindBrowserHistory, mountStory, sectionDOM } from '@gneh/renderer-dom';
 import { definePassages, storyFlow } from '@gneh/runtime';
 import project from '../gneh.config.json';
 import main from '../story/main.inkdown';
@@ -16,7 +16,8 @@ const load = document.querySelector('#load');
 const reset = document.querySelector('#reset');
 const next = document.querySelector('#next');
 const back = document.querySelector('#back');
-const saveKey = 'gneh:nocturne-house:v2';
+const work = { id: 'gneh.example.nocturne-house' };
+const saveKey = `gneh:${work.id}:quick`;
 
 if (!host || !route || !status || !undo || !redo || !save || !load || !reset || !next || !back) {
   throw new Error('Missing playground application shell');
@@ -26,6 +27,8 @@ document.title = project.title;
 
 const app = mountStory(host, definePassages(main, reading, vault), {
   ...storyFlow,
+  renderer: { plugins: [sectionDOM('chapter-mark', 'discovery', 'meter', 'ending-card')] },
+  work,
   entry: project.entry,
   state: structuredClone(project.state),
 });
