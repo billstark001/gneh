@@ -24,6 +24,8 @@ node standalone/gneh.mjs <command> ...
 | `inspect <file\|dir> [--level <level>]` | Emit versioned public parser/compiler records, optionally filtered with `--passage` |
 | `lsp` | Start the workspace LSP on standard I/O; not included in standalone |
 
+Graph JSON distinguishes `include` edges from `navigation` edges. The latter carry the authored `intent` of `default`, `reference` or `decision`. DOT uses these intents as edge labels. Only a running Story knows the effective project default.
+
 `check --types` requires the workspace language-service dependency. The standalone CLI reports that limitation instead of silently skipping type analysis.
 
 The former CLI `init`, `dev`, and HTML `build` commands were intentionally removed:

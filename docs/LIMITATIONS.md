@@ -13,7 +13,7 @@ gneh 0.1 is a working reference implementation, not an audited game engine or an
 | Reactivity | Transaction-level full-view recomputation with keyed identities; not fine-grained signals |
 | Types | Handwritten `Fragment<P>` props, typed state and explicit view locals; authored route props and external module bindings remain conservative |
 | LSP | Protocol diagnostics, completion, hover, definitions, references, and conservative rename; no editor extension |
-| Presentation | One DOM renderer, an editable three-mode vanilla starter, and framework-native story-flow starters; no Three.js or terminal renderer is included |
+| Presentation | DOM rendering, configurable vanilla starter, and framework-native starters |
 | Visual novel | Text beats, dialogue, and choices; no asset timeline, audio, skip, or read-history engine |
 | Hot reload | Normal Vite module propagation; the starter does not preserve Story state across module replacement |
 | Migration | Supported-profile rewrite plus diagnostics; not a universal legacy importer |
@@ -31,7 +31,7 @@ Interpolation emits scalar text and never reparses a returned string as HTML or 
 
 ## Saves and versioning
 
-A save contains the ABI, story identity, route, props, JSON state, PRNG state, and bounded history. It does not serialize DOM nodes, region overrides, lexical closure environments, or native widgets. A Karlowe macro stored in state is the exception in representation, not behavior: state contains a portable declaration reference, and load reconstructs a fresh story-captured callable against the current state. Materialized Karlowe/Sugarcast expression caches, revealed interaction instances, and other view-local state are transient. After undo, redo, or load, the view is reconstructed from saved persistent state without replaying source effects; authors who require exact restoration of such UI must represent it in story state.
+A save contains the ABI, execution plan identity, route, props, JSON state, PRNG state, continuations, browsing positions and bounded history. It does not serialize DOM nodes, region overrides, lexical closure environments, or native widgets. A Karlowe macro stored in state is the exception in representation, not behavior: state contains a portable declaration reference, and load reconstructs a fresh story-captured callable against the current state. JSON materialized values, temporary slots and crossed suspensions are saved. Native handles and executable closures remain transient. Reading settings that change the execution plan require a fresh Story. See [Reading and navigation](READING.md). Reconstruction skips previously reached passage effects. Loading runs the ordered setup plan again, including its explicit state changes. Store any UI state that needs exact restoration in story state.
 
 Version 0.1 has no automatic state-schema migration and no route migration after a module path is renamed. Large published projects should own a versioned migration policy. Runtime-created Fragments need a stable registry if they must survive a new session; static reachable bindings are registered automatically.
 

@@ -42,12 +42,18 @@ Code fences do not open new Twee passages. CRLF and Unicode source offsets are p
 - `$hp` in prose and `{{ $hp }}` produce the same value node.
 - Bare `$` and `_` expressions use pure-expr's interpolation scanner, so `$player.hp`, `$items[0]?.name`, and `_format($value)` remain one value expression. Braces remain useful when an expression does not begin with a sigil.
 - Inline code and `\$hp` remain literal. `$1.50` is currency, not a state reference.
-- `$name` reads persistent story state; `state.name` exposes the same state object. `_name` is a scoped, non-serialized lexical temporary. Plain names resolve props, loop locals, authored lexical bindings, Story registrations, or module bindings, and `props.enemy` remains available explicitly.
+- `$name` reads persistent story state; `state.name` exposes the same state object. `_name` is a scoped lexical temporary. A saved continuation retains JSON temporary values. Plain names resolve props, loop locals, authored lexical bindings, Story registrations, or module bindings, and `props.enemy` remains available explicitly.
 - Render expressions cannot mutate. Writes occur during enter or action effects.
 - State must remain finite JSON data; functions, DOM nodes, cycles, and unsafe keys are rejected.
 - Effect-time randomness uses a seeded PRNG stored in snapshots. Render-time randomness is rejected.
 
 These semantics belong to gneh. Familiar surface syntax does not import the source engine's complete value, history, or rendering model.
+
+## Reading and links
+
+All dialects support inline and standalone `~>` boundaries, standalone `~+` joins, default `[[Target]]`, explicit references `[[? Target]]` and explicit decisions `[[! Target]]`. The prefix is followed by a space or tab. A default link follows `navigation.defaultIntent`. An action button `[[Label => action()]]` has no intent prefix. A literal marker can be escaped with a backslash.
+
+See [Reading, decisions and references](READING.md) for whitespace, protected contexts, configuration, grouped choices, and examples of reading and navigation history.
 
 ## Inkdown
 
@@ -167,7 +173,7 @@ Karlowe materializes a mounted passage in source order. Thus `(set:$x to 1)(prin
 
 Anonymous hooks are structural containers. `|name>[...]` and `[...]<name|` create instance-local semantic regions; `replace`, `append`, and `prepend` can target a `?name` reference. Presentation-only changer composition supports color, font, text-style, size, border and corner radius through renderer-neutral extension data. `?sidebar` is a host portal rather than a global DOM selector.
 
-Karlowe macro values use lexical capture. Assigning a callable to a `$` target publishes it into the transient Story registry; assigning to `_` retains it lexically. Neither closures nor temporary values are serialized. A value macro may compute through temporary locals before `(output-data:)`, but its value phase cannot write `$` story state or consume effect-time randomness. A view macro renders its hook body through the same callable runtime; explicit source-position effects there keep normal materialized semantics.
+Karlowe macro values use lexical capture. Assigning a callable to a `$` target publishes it into the transient Story registry; assigning to `_` retains it lexically. Closures remain transient. Serializable lexical slots are part of the continuation. A value macro may compute through temporary locals before `(output-data:)`, but its value phase cannot write `$` story state or consume effect-time randomness. A view macro renders its hook body through the same callable runtime; explicit source-position effects there keep normal materialized semantics.
 
 `enchant`, text/DOM queries, `click` target matching, scripts, arbitrary Harlowe macro bodies, and undocumented changer composition remain explicit errors. Host-owned operations such as portals and external navigation require an application callback. Karlowe does not recognize Inkdown directives. Built-in macro names follow Harlowe's ASCII-case-insensitive, internal-hyphen-optional lookup rule. Trusted build tooling can add portable lowerings through the caller-owned registry described in [Syntax and runtime extensions](EXTENSIONS.md); that is not a Harlowe runtime.
 

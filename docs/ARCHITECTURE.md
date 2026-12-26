@@ -122,7 +122,7 @@ CLI project compilation requires globally unique passage IDs. Individual ESM mod
 - `enter` runs once when a Fragment instance is first mounted.
 - actions and `ctx.mutate` run inside synchronous transactions.
 - a failed mutation, invalid JSON state, expression-budget overflow, or structural error rolls back the transaction.
-- successful actions and navigation create bounded history snapshots.
+- `history.checkpoints` selects which decisions, actions and resumes create bounded undo snapshots. Reference navigation has an independent reading trail.
 - asynchronous transactions and atomicity across `await` are not supported.
 
 Inkdown passages normally use reactive structural evaluation. An explicit source-position `@effect` switches that passage to materialized evaluation because retaining values on both sides of an ordered write is otherwise impossible. Karlowe and Sugarcast passages are also materialized: expressions and source-position effects are evaluated once per mounted Fragment, in document order. Bound form controls are the deliberate exception and continue to observe current state. This policy lives on `PassageIR`; the runtime does not infer semantics from a dialect name.
@@ -130,6 +130,14 @@ Inkdown passages normally use reactive structural evaluation. An explicit source
 Version 0.1 recomputes the current semantic view after a transaction. Stable include and loop keys preserve Fragment and DOM identity, but this is not a fine-grained signal graph and does not promise O(changed nodes) work.
 
 Snapshot mode can render and navigate but rejects action buttons and mutable regions. Live mode enables those capabilities. They use one runtime, not separate interpreters.
+
+## Planning reading units
+
+The shared syntax layer emits unresolved navigation intents, explicit reading suspensions and joins. The runtime compiles a per-passage plan from the immutable source IR and resolved options. This allows one imported module to serve multiple Story instances. The planner resolves the effective intent for grouping and puts candidate suspensions before the next unit's effects. The interpreter checks these boundaries on the actual execution path. Empty branches consume no click. A grouped decision stops at the end of the available choices.
+
+Structural paths and loop keys identify continuation slots across remounts. The save identity covers passage IDs and execution settings, excluding display projection. Required suspensions always wait for their matching API. Only the outermost render projects the reached view, so pauses inside included fragments can hide earlier content. Cumulative rendering strips internal markers while preserving paragraphs.
+
+See [Reading and navigation](READING.md) for behavior settings and examples.
 
 ## Region ownership
 
@@ -159,7 +167,7 @@ The repository implements a DOM backend plus deterministic XML and plain-text co
 
 `@gneh/conformance` is the end-to-end language boundary. Its Markdown specifications compile complete Inkdown, Karlowe, or Sugarcast documents, execute an explicit sequence of activation, navigation, undo, and redo operations, assert observable Story state, route, and registrations when requested, and compare exact XML or text projections. Package-local suites retain lower-level parser, IR, compiler, and runtime ownership tests.
 
-Navigation chrome, history controls, persistence and Wiki/story-flow/visual-novel layouts belong to the editable initializer template. Moving that code out of a runtime package makes the customization boundary honest and lets React, Vue or an existing application use `Story` directly. Extensions and imported JavaScript are trusted host code.
+Navigation chrome, history controls, persistence and layout belong to the editable initializer template. The host composes flow, navigation and history options and can opt into `bindBrowserHistory`. Moving that code out of a runtime package makes the customization boundary honest and lets React, Vue or an existing application use `Story` directly. Extensions and imported JavaScript are trusted host code.
 
 [DOM behavior and host integration](DOM_BEHAVIORS.md) gives concrete patterns for root-scoped event delegation, browser capabilities, post-render behavior, portals, and lifecycle-aware custom widgets.
 

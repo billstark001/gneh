@@ -95,6 +95,22 @@ The room beyond the door is quiet.
 
 File YAML owns module metadata, imports, named exports, and setup. Passage metadata lives only in Twee header JSON. The generated module default-exports an immutable `PassageSet` keyed by canonical ID.
 
+## Reading and navigation
+
+All three dialects share `~>` for a reading boundary, a standalone `~+` to join units, `[[? Notes]]` for a reference and `[[! Start]]` for a decision. Combine the exported settings independently.
+
+```js
+import { Story, storyFlow, visualNovel, wiki } from '@gneh/runtime';
+
+const story = new Story(passages, {
+  flow: visualNovel.flow,
+  navigation: wiki.navigation,
+  history: storyFlow.history,
+}).start();
+```
+
+Use `story.advance()` for manual waits. `back()` returns from a reference and keeps reader actions. `undo()` restores a story checkpoint. See [Reading, decisions and references](docs/READING.md) for the complete settings, passage overrides, browser integration and save format.
+
 ## Handwritten JavaScript uses the same ABI
 
 ```js
@@ -149,6 +165,7 @@ The package count follows optional dependency and runtime boundaries. Stable `sr
 
 - [Getting started](docs/GETTING_STARTED.md)
 - [Language and compatibility profile](docs/LANGUAGE.md)
+- [Reading, decisions and references](docs/READING.md)
 - [Syntax and runtime extensions](docs/EXTENSIONS.md)
 - [DOM behavior and host integration](docs/DOM_BEHAVIORS.md)
 - [Karlowe compatibility design](docs/KARLOWE_COMPATIBILITY.md)

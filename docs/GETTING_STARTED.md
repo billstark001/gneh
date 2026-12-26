@@ -72,6 +72,8 @@ const mounted = mountStory(document.querySelector('#story')!, passages, {
 
 It only replaces children of the supplied host. It installs no stylesheet, router, document-level keyboard handler or global registry. Framework integrations may skip it entirely: construct `Story` from `@gneh/runtime`, subscribe to semantic views, and render them with framework components.
 
+In the vanilla starter, use Reading, Links and Undo to compose settings and restart. The default project reveals content up to the next `~>`. An explicit `[[? Notes]]` opens a reference even with decision links selected. Framework starters bind the same runtime APIs. See [Reading and navigation](READING.md) for code examples.
+
 ## Domain CLI
 
 The CLI complements Vite rather than replacing it:
@@ -87,7 +89,7 @@ Use `npm run build` and `npm run preview` for the web application.
 
 ## Workspace examples and verification
 
-`examples/playground` is a three-dialect application, `examples/snapshot` demonstrates a non-live document, and `examples/opinion-wiki` combines compiled Inkdown with handwritten JavaScript passages, authored views, and an application-owned LaTeX renderer plugin. Each example supports `start`, `check`, `build`, and `preview`; its production build is a deployable `dist/index.html`. The complete editable starter lives in `packages/create/template`; `pnpm build:examples` runs every example's own build script and keeps output beside its project.
+`examples/playground` is a three-dialect application, `examples/snapshot` uses narrative segmentation, current-beat projection and decision checkpoints, and `examples/opinion-wiki` combines compiled Inkdown with handwritten JavaScript passages, authored views, and an application-owned LaTeX renderer plugin. Each example supports `dev`, `build`, and `preview`. The production build writes a deployable `dist/index.html`. Playground and Snapshot also provide a CLI `check` script. The complete editable starter lives in `packages/create/template`; `pnpm build:examples` runs every example's own build script and keeps output beside its project.
 
 ```sh
 pnpm check
