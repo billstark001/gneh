@@ -1,5 +1,7 @@
 import type {
   ABI_VERSION,
+  AnyFragment,
+  RouteCause,
   CallablePhase,
   Dialect,
   Fragment,
@@ -97,6 +99,32 @@ export interface TraceEvent {
 }
 
 export type CheckpointKind = 'decision' | 'action' | 'resume';
+
+export interface RouteEnterEvent {
+  readonly passage: AnyFragment;
+  readonly props: Readonly<FragmentProps>;
+  readonly cause: RouteCause;
+  /** Mutable only during synchronous entry. */
+  readonly state: State;
+}
+
+export type CommitKind =
+  | CheckpointKind
+  | 'start'
+  | 'reset'
+  | 'load'
+  | 'undo'
+  | 'redo'
+  | 'reference'
+  | 'back'
+  | 'forward';
+
+export interface CommitEvent {
+  readonly kind: CommitKind;
+  readonly current: string;
+  readonly reference: boolean;
+  readonly state: Readonly<State>;
+}
 
 export interface Behavior {
   flow?: Partial<ResolvedFlow>;

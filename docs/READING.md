@@ -146,3 +146,5 @@ URL props are public. Declare their names per destination. The URL encodes the c
 The first `save()` starts a lazy Story so that it captures the actual first beat. Loading runs the setup plan again to rebuild registrations, including any explicit setup writes. Keep setup idempotent for values that should survive loading. Back, Forward, Undo and Redo restore existing positions without running setup. Previously reached passage effects stay completed.
 
 Saves include the reading trail, JSON locals, lexical slots, loop snapshots, crossed suspensions and bounded timeline history. Changing the projection alone is safe. Loading a different execution plan (segmentation, reading policy, roles, grouping or default intent) fails before applying the save. Start a fresh Story for those changes. Source offsets do not identify pauses. Structural edits to a work still require an application migration policy.
+
+See [Story lifecycle](LIFECYCLE.md) for route entry, commit observation and cleanup.

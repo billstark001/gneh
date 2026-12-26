@@ -110,6 +110,10 @@ class FragmentContextImpl implements FragmentContext {
     return this.#frame.id;
   }
 
+  get mount() {
+    return this.#frame.mount;
+  }
+
   get mountKey(): string {
     return this.#frame.key;
   }

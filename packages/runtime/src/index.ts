@@ -10,6 +10,9 @@ export { storyFlow, visualNovel, wiki } from './story/behavior.js';
 export type {
   Behavior,
   CheckpointKind,
+  CommitEvent,
+  CommitKind,
+  RouteEnterEvent,
   ReadingPosition,
   ReferenceChange,
   ActiveSuspension,

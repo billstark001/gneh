@@ -45,6 +45,7 @@ export function initializeModule(
     live: false,
     instanceId: 'primary',
     mountKey: 'primary',
+    mount: { kind: 'primary' },
     restoring: false,
     suspended: false,
     step() {

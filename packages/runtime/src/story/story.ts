@@ -12,12 +12,14 @@ import {
   type FragmentProps,
   type Json,
   type ResumeCondition,
+  type RouteCause,
   type RegionHandle,
   type State,
   type StoryIR,
   type View,
   type EvaluationPhase,
 } from '@gneh/core';
+import { StoryLifecycle } from './lifecycle.js';
 import { resolveBehavior, executionKey, type ResolvedBehavior } from './behavior.js';
 import { referenceURL, ReferenceHistory } from './references.js';
 import { deepReadonly } from '../internal/readonly.js';
@@ -34,6 +36,8 @@ import type {
   Snapshot,
   StoryOptions,
   TraceEvent,
+  CommitEvent,
+  RouteEnterEvent,
   Passage,
   PassageSet,
   ReadingPosition,
@@ -53,6 +57,12 @@ export class Story {
   private readonly policies = new WeakMap<AnyFragment, ResolvedBehavior>();
   private readonly browsing = new ReferenceHistory();
   readonly #contextHooks: ContextRuntimeHooks;
+  private readonly lifecycle = new StoryLifecycle((kind) => ({
+    kind,
+    current: this.route,
+    reference: this.browsing.active,
+    state: this.state,
+  }));
 
   private readonly passageRegistry = new Map<string, AnyFragment>();
   private readonly setup: readonly Passage[];
@@ -224,31 +234,47 @@ export class Story {
     invariant(fragment, 'PASSAGE_MISSING', `Unknown passage: ${target}`);
     return fragment;
   }
+  /** Install before the first execution so history includes the initial passage. */
+  beforeRouteEnter(listener: (event: RouteEnterEvent) => void): () => void {
+    invariant(!this.started, 'STORY_STARTED', 'Register route handlers before starting the story.');
+    return this.lifecycle.beforeRouteEnter(listener);
+  }
+  /** Observe future successful operations after rollback is no longer possible. */
+  onCommit(listener: (event: CommitEvent) => void): () => void {
+    return this.lifecycle.onCommit(listener);
+  }
+  /** Release application resources at Story disposal, independently of frame cleanup. */
+  onDispose(cleanup: () => void): () => void {
+    return this.lifecycle.onDispose(cleanup);
+  }
+
   start(): this {
     if (!this.started) {
-      const before = this.snapshot();
-      let previousSetupFrames: Map<string, Frame> | undefined;
-      this.started = true;
-      try {
-        this.registry.clear();
-        previousSetupFrames = this.runSetup();
-        this.refresh();
-        this.commitSetupFrames(previousSetupFrames);
-      } catch (error) {
-        this.rollbackSetupFrames(previousSetupFrames);
-        this.resetFrames();
-        this.route = before.current;
-        this.props = cloneState(before.props);
-        this.values = before.state;
-        this.seed = before.seed;
-        this.pendingRoute = undefined;
-        this.pendingRestore = undefined;
-        this.renderDepth = 0;
-        this.started = false;
-        this.registry.clear();
-        this.resetSetupFrames();
-        throw error;
-      }
+      this.lifecycle.run('start', () => {
+        const before = this.snapshot();
+        let previousSetupFrames: Map<string, Frame> | undefined;
+        this.started = true;
+        try {
+          this.registry.clear();
+          previousSetupFrames = this.runSetup();
+          this.refresh(undefined, undefined, 'start');
+          this.commitSetupFrames(previousSetupFrames);
+        } catch (error) {
+          this.rollbackSetupFrames(previousSetupFrames);
+          this.resetFrames();
+          this.route = before.current;
+          this.props = cloneState(before.props);
+          this.values = before.state;
+          this.seed = before.seed;
+          this.pendingRoute = undefined;
+          this.pendingRestore = undefined;
+          this.renderDepth = 0;
+          this.started = false;
+          this.registry.clear();
+          this.resetSetupFrames();
+          throw error;
+        }
+      });
     }
     return this;
   }
@@ -314,7 +340,7 @@ export class Story {
       this.currentView = [];
     }
   }
-  private frame(target: AnyFragment, props: FragmentProps, key: string): Frame {
+  private frame(target: AnyFragment, props: FragmentProps, key: string, cause?: RouteCause): Frame {
     // Structural mount keys let repeated Fragment includes keep regions and cleanups isolated.
     let frame = this.frames.get(key);
     if (frame && frame.fragment !== target) {
@@ -328,7 +354,17 @@ export class Story {
         'CAPABILITY_LIVE',
         `${target.id} requires live rendering.`,
       );
-      frame = createFrame(`i${this.frameSerial++}:${key}`, target, props, false, key);
+      frame = createFrame(
+        `i${this.frameSerial++}:${key}`,
+        target,
+        props,
+        !cause
+          ? { kind: 'include' }
+          : this.browsing.active
+            ? { kind: 'reference' }
+            : { kind: 'route', cause: this.skipEnter ? 'restore' : cause },
+        key,
+      );
       const restored = this.restoredContinuations.get(key);
       if (restored) {
         invariant(restored.fragment === target.id, 'SAVE_CONTINUATION', `Continuation target changed at ${key}.`);
@@ -345,6 +381,16 @@ export class Story {
     this.visited.add(key);
     if (!frame.entered) {
       frame.entered = true;
+      if (frame.mount.kind === 'route' && frame.mount.cause !== 'restore') {
+        this.lifecycle.enter(
+          Object.freeze({
+            passage: target,
+            cause: frame.mount.cause,
+            props: deepReadonly(props),
+            state: this.values,
+          }),
+        );
+      }
       if (!this.skipEnter && target.enter) {
         target.enter(this.context(frame, 'enter'), props);
         this.trace('enter');
@@ -552,17 +598,19 @@ export class Story {
       'References must be opened outside a render or action.',
     );
     this.start();
-    const rollback = this.checkpoint();
-    try {
-      const { current, props, reference, continuations } = rollback.snapshot;
-      const location = this.browsing.move({ current, props, reference, continuations }, direction, next);
-      this.restorePosition(location);
-      this.skipEnter = direction !== 'push';
-      this.refresh(direction);
-    } catch (error) {
-      this.rollback(rollback);
-      throw error;
-    }
+    this.lifecycle.run(direction === 'push' ? 'reference' : direction, () => {
+      const rollback = this.checkpoint();
+      try {
+        const { current, props, reference, continuations } = rollback.snapshot;
+        const location = this.browsing.move({ current, props, reference, continuations }, direction, next);
+        this.restorePosition(location);
+        this.skipEnter = direction !== 'push';
+        this.refresh(direction);
+      } catch (error) {
+        this.rollback(rollback);
+        throw error;
+      }
+    });
   }
 
   navigate(target: string | AnyFragment, props: FragmentProps = {}): void {
@@ -635,38 +683,45 @@ export class Story {
       return;
     }
     this.start();
-    // Copy-on-transaction isolates changes; failure restores state, RNG, and both histories.
-    const before = this.snapshot();
-    const rollback = this.checkpoint(before);
-    const { checkpoints } = this.policy(this.resolve(this.route));
-    const readingReference = type === 'resume' && before.reference && this.activeFlow?.reading;
-    this.values = cloneState(this.values);
-    this.steps = 0;
-    this.transactionDepth++;
-    try {
-      action();
-      assertJson(this.values);
-      this.transactionDepth--;
-      if (this.flushRestore()) return;
-      const decision = this.followRoute();
-      // A resume or action may reach an authored redirect during evaluation.
-      // Classify the entire transaction only once the destination has settled.
-      this.refresh(decision ? 'replace' : undefined, (navigated) => {
-        const kind = navigated || type === 'navigate' ? 'decision' : type;
-        if (checkpoints.includes(kind)) {
-          this.past.push(before);
-          if (this.past.length > (this.options.history?.limit ?? 100)) this.past.shift();
-        } else if (readingReference && kind === 'resume') return;
-        this.future = [];
-      });
-      this.trace(type);
-    } catch (error) {
-      this.transactionDepth = 0;
-      this.rollback(rollback, true);
-      throw error;
-    }
+    this.lifecycle.run(type === 'navigate' ? 'decision' : type, (operation) => {
+      // Copy-on-transaction isolates changes; failure restores state, RNG, and both histories.
+      const before = this.snapshot();
+      const rollback = this.checkpoint(before);
+      const { checkpoints } = this.policy(this.resolve(this.route));
+      const readingReference = type === 'resume' && before.reference && this.activeFlow?.reading;
+      this.values = cloneState(this.values);
+      this.steps = 0;
+      this.transactionDepth++;
+      try {
+        action();
+        assertJson(this.values);
+        this.transactionDepth--;
+        if (this.flushRestore()) return;
+        const decision = this.followRoute();
+        // A resume or action may reach an authored redirect during evaluation.
+        // Classify the entire transaction only once the destination has settled.
+        this.refresh(decision ? 'replace' : undefined, (navigated) => {
+          const kind = navigated || type === 'navigate' ? 'decision' : type;
+          operation.kind = kind;
+          if (checkpoints.includes(kind)) {
+            this.past.push(before);
+            if (this.past.length > (this.options.history?.limit ?? 100)) this.past.shift();
+          } else if (readingReference && kind === 'resume') return;
+          this.future = [];
+        });
+        this.trace(type);
+      } catch (error) {
+        this.transactionDepth = 0;
+        this.rollback(rollback, true);
+        throw error;
+      }
+    });
   }
-  private refresh(referenceChange?: ReferenceChange, commit?: (navigated: boolean) => void): void {
+  private refresh(
+    referenceChange?: ReferenceChange,
+    commit?: (navigated: boolean) => void,
+    cause: RouteCause = 'navigate',
+  ): void {
     if (this.rendering) return;
     const oldRegistry = new Map(this.registry);
     this.rendering = true;
@@ -682,11 +737,12 @@ export class Story {
         this.activeFlow = undefined;
         this.newFrames = false;
         this.visited.clear();
-        const root = this.frame(this.resolve(this.route), this.props, 'root');
+        const root = this.frame(this.resolve(this.route), this.props, 'root', cause);
         this.currentView = this.renderFrame(root);
         if (this.pendingRestore) break;
         if (this.followRoute()) {
           referenceChange = 'replace';
+          cause = 'redirect';
           this.newFrames = true;
         }
         invariant(++iteration <= 16, 'MOUNT_LOOP', 'Fragment initialization did not settle.');
@@ -744,7 +800,7 @@ export class Story {
     this.settingUp = true;
     try {
       for (const passage of this.setup) {
-        const frame = createFrame(`setup:${passage.id}`, passage, {}, true);
+        const frame = createFrame(`setup:${passage.id}`, passage, {}, { kind: 'setup' });
         this.setupFrames.set(passage.id, frame);
         passage.enter?.(this.context(frame, 'enter'), {});
         passage.render(this.context(frame, 'enter'), {});
@@ -784,6 +840,7 @@ export class Story {
     if (!restore) return false;
     this.pendingRestore = undefined;
     this.pendingRoute = undefined;
+    this.lifecycle.supersede();
     restore();
     return true;
   }
@@ -791,17 +848,19 @@ export class Story {
     // An unavailable host undo/redo must not checkpoint its own button click.
     if (!from.length && !this.transactionDepth) return false;
     if (this.deferRestore(() => this.traverse(from, to))) return from.length > 0;
-    const rollback = this.checkpoint();
-    try {
-      const target = from.pop()!;
-      to.push(rollback.snapshot);
-      if (to.length > (this.options.history?.limit ?? 100)) to.shift();
-      this.restoreSnapshot(target);
-      return true;
-    } catch (error) {
-      this.rollback(rollback);
-      throw error;
-    }
+    return this.lifecycle.run(from === this.past ? 'undo' : 'redo', () => {
+      const rollback = this.checkpoint();
+      try {
+        const target = from.pop()!;
+        to.push(rollback.snapshot);
+        if (to.length > (this.options.history?.limit ?? 100)) to.shift();
+        this.restoreSnapshot(target);
+        return true;
+      } catch (error) {
+        this.rollback(rollback);
+        throw error;
+      }
+    });
   }
   undo(): boolean {
     return this.traverse(this.past, this.future);
@@ -826,49 +885,53 @@ export class Story {
     for (const snapshot of [...data.past, data.present, ...data.future])
       for (const position of [snapshot, ...snapshot.back, ...snapshot.forward])
         if (position.reference) this.href(position.current, position.props);
-    const rollback = this.checkpoint();
-    let previousSetupFrames: Map<string, Frame> | undefined;
-    try {
-      this.past = boundedHistory(data.past, this.options.history?.limit);
-      this.future = boundedHistory(data.future, this.options.history?.limit);
-      this.restoreTimeline(data.present);
-      this.started = true;
-      this.registry.clear();
-      previousSetupFrames = this.runSetup();
-      this.skipEnter = true;
-      this.refresh('replace');
-      this.trace('restore');
-      this.commitSetupFrames(previousSetupFrames);
-    } catch (error) {
-      this.rollbackSetupFrames(previousSetupFrames);
-      this.rollback(rollback);
-      throw error;
-    }
+    this.lifecycle.run('load', () => {
+      const rollback = this.checkpoint();
+      let previousSetupFrames: Map<string, Frame> | undefined;
+      try {
+        this.past = boundedHistory(data.past, this.options.history?.limit);
+        this.future = boundedHistory(data.future, this.options.history?.limit);
+        this.restoreTimeline(data.present);
+        this.started = true;
+        this.registry.clear();
+        previousSetupFrames = this.runSetup();
+        this.skipEnter = true;
+        this.refresh('replace');
+        this.trace('restore');
+        this.commitSetupFrames(previousSetupFrames);
+      } catch (error) {
+        this.rollbackSetupFrames(previousSetupFrames);
+        this.rollback(rollback);
+        throw error;
+      }
+    });
   }
   reset(): void {
     if (this.deferRestore(() => this.reset())) return;
-    const rollback = this.checkpoint();
-    let previousSetupFrames: Map<string, Frame> | undefined;
-    try {
-      this.started = true;
-      this.browsing.clear();
-      this.route = this.initialRoute;
-      this.props = {};
-      this.values = cloneState(this.initialState);
-      this.seed = (this.options.seed ?? 123456789) >>> 0;
-      this.past = [];
-      this.future = [];
-      this.registry.clear();
-      this.resetFrames();
-      this.restoredContinuations.clear();
-      previousSetupFrames = this.runSetup();
-      this.refresh('replace');
-      this.commitSetupFrames(previousSetupFrames);
-    } catch (error) {
-      this.rollbackSetupFrames(previousSetupFrames);
-      this.rollback(rollback);
-      throw error;
-    }
+    this.lifecycle.run('reset', () => {
+      const rollback = this.checkpoint();
+      let previousSetupFrames: Map<string, Frame> | undefined;
+      try {
+        this.started = true;
+        this.browsing.clear();
+        this.route = this.initialRoute;
+        this.props = {};
+        this.values = cloneState(this.initialState);
+        this.seed = (this.options.seed ?? 123456789) >>> 0;
+        this.past = [];
+        this.future = [];
+        this.registry.clear();
+        this.resetFrames();
+        this.restoredContinuations.clear();
+        previousSetupFrames = this.runSetup();
+        this.refresh('replace', undefined, 'reset');
+        this.commitSetupFrames(previousSetupFrames);
+      } catch (error) {
+        this.rollbackSetupFrames(previousSetupFrames);
+        this.rollback(rollback);
+        throw error;
+      }
+    });
   }
   get registrations(): ReadonlyMap<string, unknown> {
     return new Map(this.registry);
@@ -881,5 +944,6 @@ export class Story {
     this.activeFlow = undefined;
     this.listeners.clear();
     this.currentView = [];
+    this.lifecycle.dispose();
   }
 }

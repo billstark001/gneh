@@ -1,4 +1,4 @@
-import { type AnyFragment, type FragmentProps, type State, type ViewInput } from '@gneh/core';
+import { type AnyFragment, type FragmentProps, type MountInfo, type State, type ViewInput } from '@gneh/core';
 
 export interface RegionOverride {
   replace: boolean;
@@ -10,6 +10,7 @@ export interface RegionOverride {
 export interface Frame {
   id: string;
   key: string;
+  mount: MountInfo;
   fragment: AnyFragment;
   props: FragmentProps;
   alive: boolean;
@@ -24,14 +25,21 @@ export interface Frame {
   restoredScopes: Map<string, State>;
 }
 
-export function createFrame(id: string, fragment: AnyFragment, props: FragmentProps, entered = false, key = id): Frame {
+export function createFrame(
+  id: string,
+  fragment: AnyFragment,
+  props: FragmentProps,
+  mount: MountInfo,
+  key = id,
+): Frame {
   return {
     id,
     key,
     fragment,
     props,
     alive: true,
-    entered,
+    mount: Object.freeze(mount),
+    entered: mount.kind === 'setup',
     cleanups: new Set(),
     regions: new Map(),
     declaredRegions: new Set(),

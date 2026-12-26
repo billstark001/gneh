@@ -116,7 +116,15 @@ export interface RegionHandle {
   reset(): void;
 }
 
+export type RouteCause = 'start' | 'reset' | 'navigate' | 'redirect';
+
+export type MountInfo =
+  | { readonly kind: 'route'; readonly cause: RouteCause | 'restore' }
+  | { readonly kind: 'reference' | 'include' | 'setup' | 'primary' };
+
 export interface FragmentContext extends EvaluationContext {
+  /** Stable for the lifetime of this mount, including subsequent renders and actions. */
+  readonly mount: MountInfo;
   readonly flow: ResolvedFlow;
   readonly defaultIntent: NavigationIntent;
   /** Create a route link using the same intent and URL policy as authored links. */
