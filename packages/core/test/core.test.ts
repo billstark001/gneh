@@ -11,6 +11,14 @@ describe('@gneh/core', () => {
     expect(clone.player).not.toBe(original.player);
   });
 
+  test('clones JSON passed through read-only views without losing numeric or shared values', () => {
+    const nested = new Proxy({ n: -0 }, {});
+    const result = cloneState({ items: [nested], selected: nested });
+    expect(result.selected).toBe(result.items[0]);
+    expect(result.selected).not.toBe(nested);
+    expect(Object.is(result.selected.n, -0)).toBe(true);
+  });
+
   test('rejects unsafe keys and non-JSON values', () => {
     expect(() => safeKey('__proto__')).toThrow();
     expect(() => assertJson(new Date())).toThrow();

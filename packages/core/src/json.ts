@@ -54,9 +54,20 @@ export function assertJson(value: unknown, path = '$', seen = new Set<unknown>()
 
 export function cloneState<T>(value: T): T {
   assertJson(value);
-  // The host implementation is optimized for graph traversal and preserves
-  // numeric edge cases such as -0 that a JSON stringify/parse clone would lose.
-  return structuredClone(value);
+  // Render contexts expose JSON through read-only proxies. structuredClone
+  // rejects those proxies, including when nested inside otherwise plain props.
+  const seen = new Map<object, Json>();
+  const copy = (input: Json): Json => {
+    if (input === null || typeof input !== 'object') return input;
+    const existing = seen.get(input);
+    if (existing) return existing;
+    const result = Array.isArray(input)
+      ? input.map(copy)
+      : Object.fromEntries(Object.entries(input).map(([name, child]) => [name, copy(child)]));
+    seen.set(input, result);
+    return result;
+  };
+  return copy(value) as T;
 }
 
 export function display(value: unknown): string {
