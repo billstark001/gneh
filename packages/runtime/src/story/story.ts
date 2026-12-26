@@ -28,7 +28,7 @@ import { createCheckpoint, type RuntimeCheckpoint } from './transaction.js';
 import { isPassage } from '../definitions/fragment.js';
 import { initializeStoryInput } from './catalog.js';
 import { createFrame, disposeFrame } from './frames.js';
-import { boundedHistory, readSave, serializeContinuation, validateSnapshot } from './persistence.js';
+import { boundedHistory, readSave, resolveWork, serializeContinuation, validateSnapshot } from './persistence.js';
 import type {
   ActiveSuspension,
   ContinuationSnapshot,
@@ -42,6 +42,7 @@ import type {
   PassageSet,
   ReadingPosition,
   ReferenceChange,
+  WorkDefinition,
 } from '../api-types.js';
 import type { Frame } from './frames.js';
 import { createFragmentContext, type ContextRuntimeHooks } from './context.js';
@@ -52,7 +53,7 @@ const maxSteps = 100000;
 /** Renderer-neutral story kernel. Re-evaluation is batched per transaction (not signal-level). */
 export class Story {
   readonly live: boolean;
-  private readonly options: Readonly<StoryOptions>;
+  private readonly options: Readonly<StoryOptions & { work?: Required<WorkDefinition> }>;
   private readonly identity: string;
   private readonly policies = new WeakMap<AnyFragment, ResolvedBehavior>();
   private readonly browsing = new ReferenceHistory();
@@ -122,6 +123,7 @@ export class Story {
     );
     this.options = {
       ...options,
+      work: resolveWork(options.work),
       flow: { ...options.flow, roles: { ...options.flow?.roles } },
       navigation: { ...options.navigation, referenceProps: structuredClone(referenceProps) },
       history: { ...options.history, checkpoints: options.history?.checkpoints?.slice() },
@@ -191,6 +193,9 @@ export class Story {
     return value;
   }
 
+  get work(): Readonly<Required<WorkDefinition>> | undefined {
+    return this.options.work;
+  }
   get state(): Readonly<State> {
     return deepReadonly(this.values);
   }
@@ -874,6 +879,8 @@ export class Story {
     if (!this.settingUp) this.start();
     const data: SaveData = {
       abi: ABI_VERSION,
+      storyId: this.work?.id,
+      saveVersion: this.work?.saveVersion ?? 1,
       story: this.identity,
       present: this.snapshot(),
       past: this.past,
@@ -883,7 +890,7 @@ export class Story {
   }
   load(source: string): void {
     if (this.deferRestore(() => this.load(source))) return;
-    const data = readSave(source, this.identity, (id) => this.resolve(id));
+    const data = readSave(source, this.identity, this.work, (id) => this.resolve(id));
     for (const snapshot of [...data.past, data.present, ...data.future])
       for (const position of [snapshot, ...snapshot.back, ...snapshot.forward])
         if (position.reference) this.href(position.current, position.props);

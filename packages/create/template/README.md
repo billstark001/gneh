@@ -7,6 +7,8 @@ npm run dev
 
 Story sources live in `src/story/`. The example uses `~>` to pause before the bell, `~+` to keep adjacent blocks together, `[[? …]]` to browse the keeper’s notes and `[[! …]]` to make a decision. Use **Back** to return from a reference. **Undo** restores the previous story checkpoint.
 
+Keep the generated `src/work.ts` in version control so updates retain the same work ID and local save slots. Set a new ID for a separate work. Increase `saveVersion` and provide a migration when the meaning of saved data changes.
+
 Edit the options passed to the story in the app entry point. Each group can come from a different preset.
 
 ```ts

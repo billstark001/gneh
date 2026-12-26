@@ -1,7 +1,13 @@
 import { Story, type PassageSet, type StoryOptions, type Transaction } from '@gneh/runtime';
+import { work } from './work';
+
+export function storageKey(story: Story, name: string): string {
+  return `gneh:${JSON.stringify(story.work?.id)}:${name}`;
+}
 
 function browserHost(operation: string, args: readonly unknown[], story: Story, tx?: Transaction): unknown {
-  const slot = String(args[0] ?? 'default');
+  const prefix = storageKey(story, 'slot:');
+  const slot = prefix + String(args[0] ?? 'default');
   switch (operation) {
     case 'prompt':
       return window.prompt(String(args[0] ?? ''), String(args[1] ?? '')) ?? String(args[1] ?? '');
@@ -13,18 +19,18 @@ function browserHost(operation: string, args: readonly unknown[], story: Story, 
     case 'save': {
       if (!tx) throw new Error('Save requires an entry effect or action.');
       const snapshot = story.save();
-      tx.afterCommit(() => localStorage.setItem(`gneh:slot:${slot}`, snapshot));
+      tx.afterCommit(() => localStorage.setItem(slot, snapshot));
       return null;
     }
     case 'load': {
-      const saved = localStorage.getItem(`gneh:slot:${slot}`);
+      const saved = localStorage.getItem(slot);
       if (saved) story.load(saved);
       return Boolean(saved);
     }
     case 'saved-games':
       return Object.keys(localStorage)
-        .filter((key) => key.startsWith('gneh:slot:'))
-        .map((key) => key.slice('gneh:slot:'.length));
+        .filter((key) => key.startsWith(prefix))
+        .map((key) => key.slice(prefix.length));
     case 'undo':
       return story.undo();
     default:
@@ -33,5 +39,5 @@ function browserHost(operation: string, args: readonly unknown[], story: Story, 
 }
 
 export function createStory(passages: PassageSet, options: StoryOptions): Story {
-  return new Story(passages, { ...options, host: options.host ?? browserHost });
+  return new Story(passages, { ...options, work: options.work ?? work, host: options.host ?? browserHost });
 }

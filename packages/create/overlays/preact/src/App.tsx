@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { DOMRenderer, type DOMMount } from '@gneh/renderer-dom';
 import type { View } from '@gneh/core';
 import type { Story } from '@gneh/runtime';
+import { storageKey } from './story';
 
 function StoryView({ view }: { view: View[] }) {
   const host = useRef<HTMLElement>(null);
@@ -51,10 +52,10 @@ export function App({ story }: { story: Story }) {
         <button onClick={() => story.redo()} disabled={!story.canRedo}>
           Redo
         </button>
-        <button onClick={() => localStorage.setItem('gneh:save', story.save())}>Save</button>
+        <button onClick={() => localStorage.setItem(storageKey(story, 'save'), story.save())}>Save</button>
         <button
           onClick={() => {
-            const saved = localStorage.getItem('gneh:save');
+            const saved = localStorage.getItem(storageKey(story, 'save'));
             if (saved) story.load(saved);
           }}
         >

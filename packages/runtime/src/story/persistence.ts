@@ -1,5 +1,5 @@
 import { ABI_VERSION, GnehError, assertJson, cloneState, invariant, type Json, type State } from '@gneh/core';
-import type { ReadingPosition, ContinuationSnapshot, SaveData, Snapshot } from '../api-types.js';
+import type { ReadingPosition, ContinuationSnapshot, SaveData, Snapshot, WorkDefinition } from '../api-types.js';
 import type { Frame } from './frames.js';
 
 export function serializeContinuation(frame: Frame): ContinuationSnapshot | undefined {
@@ -112,7 +112,33 @@ export function boundedHistory(snapshots: Snapshot[], limit = 100): Snapshot[] {
   return limit === 0 ? [] : snapshots.slice(-limit);
 }
 
-export function readSave(source: string, identity: string, resolve: (id: string) => unknown): SaveData {
+export function resolveWork(work?: WorkDefinition): Readonly<Required<WorkDefinition>> | undefined {
+  if (work === undefined) return;
+  invariant(
+    work !== null && typeof work === 'object' && !Array.isArray(work),
+    'WORK_ID',
+    'StoryOptions.work must supply a stable ID.',
+  );
+  const { id, saveVersion = 1 } = work;
+  invariant(
+    typeof id === 'string' && id.trim().length > 0,
+    'WORK_ID',
+    'StoryOptions.work.id must be a nonblank string.',
+  );
+  invariant(
+    Number.isSafeInteger(saveVersion) && saveVersion > 0,
+    'SAVE_VERSION',
+    'StoryOptions.work.saveVersion must be a positive safe integer.',
+  );
+  return Object.freeze({ id, saveVersion });
+}
+
+export function readSave(
+  source: string,
+  identity: string,
+  work: Readonly<Required<WorkDefinition>> | undefined,
+  resolve: (id: string) => unknown,
+): SaveData {
   let parsed: unknown;
   try {
     parsed = JSON.parse(source);
@@ -125,11 +151,11 @@ export function readSave(source: string, identity: string, resolve: (id: string)
     'Invalid save data.',
   );
   const data = parsed as SaveData;
-  invariant(
-    data.abi === ABI_VERSION && data.story === identity,
-    'SAVE_STORY',
-    'Save ABI or story identity does not match.',
-  );
+  invariant(data.abi === ABI_VERSION, 'SAVE_ABI', 'The save uses an incompatible runtime ABI.');
+  invariant(data.storyId === work?.id, 'SAVE_STORY', 'The save belongs to a different work.');
+  if (data.saveVersion === undefined) data.saveVersion = 1;
+  invariant(data.saveVersion === (work?.saveVersion ?? 1), 'SAVE_VERSION', 'The save schema version does not match.');
+  invariant(data.story === identity, 'SAVE_EXECUTION', 'The saved passage IDs or execution settings differ.');
   invariant(Array.isArray(data.past) && Array.isArray(data.future), 'SAVE_HISTORY', 'Invalid save history.');
   for (const snapshot of [...data.past, ...data.future, data.present]) validateSnapshot(snapshot, resolve);
   return data;

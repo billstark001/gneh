@@ -30,4 +30,5 @@ export type {
   StoryOptions,
   TraceEvent,
   Transaction,
+  WorkDefinition,
 } from './api-types.js';

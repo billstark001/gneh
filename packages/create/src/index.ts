@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +28,8 @@ export function createProject(destination: string, template: TemplateKind = 'van
   const sourceTemplate = fileURLToPath(new URL('../template/', import.meta.url));
   fs.cpSync(sourceTemplate, target, { recursive: true });
   fs.renameSync(path.join(target, '_gitignore'), path.join(target, '.gitignore'));
+  const workPath = path.join(target, 'src/work.ts');
+  fs.writeFileSync(workPath, fs.readFileSync(workPath, 'utf8').replace('gneh-starter', randomUUID()));
   const manifestPath = path.join(target, 'package.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
     name: string;

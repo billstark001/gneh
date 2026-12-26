@@ -1,6 +1,6 @@
 import type { PassageSet, StoryOptions } from '@gneh/runtime';
 import { bindBrowserHistory, mountStory } from '@gneh/renderer-dom';
-import { createStory } from './story';
+import { createStory, storageKey } from './story';
 
 /** Application code, intentionally kept in the generated project for editing or replacement. */
 export function createApp(host: HTMLElement, passages: PassageSet, options: StoryOptions) {
@@ -56,7 +56,7 @@ export function createApp(host: HTMLElement, passages: PassageSet, options: Stor
       : checkpoints?.length === 1 && checkpoints.includes('decision')
         ? 'decision'
         : 'all';
-  const slot = `gneh:starter:${flow.value}:${links.value}:${undoMode.value}`;
+  const slot = storageKey(story, `starter:${flow.value}:${links.value}:${undoMode.value}`);
 
   const status = root.querySelector('output')!;
   const command = (name: string) => root.querySelector<HTMLButtonElement>(`[data-command="${name}"]`)!;

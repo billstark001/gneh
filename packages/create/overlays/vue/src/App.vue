@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { DOMRenderer, type DOMMount } from '@gneh/renderer-dom';
 import type { Story } from '@gneh/runtime';
+import { storageKey } from './story';
 
 const { story } = defineProps<{ story: Story }>();
 const host = ref<HTMLElement>();
@@ -12,11 +13,11 @@ const mount = shallowRef<DOMMount>();
 let unsubscribe: (() => void) | undefined;
 
 function save() {
-  localStorage.setItem('gneh:save', story.save());
+  localStorage.setItem(storageKey(story, 'save'), story.save());
 }
 
 function load() {
-  const saved = localStorage.getItem('gneh:save');
+  const saved = localStorage.getItem(storageKey(story, 'save'));
   if (saved) story.load(saved);
 }
 

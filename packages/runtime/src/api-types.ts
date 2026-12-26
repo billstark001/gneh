@@ -86,6 +86,11 @@ export interface ContinuationSnapshot {
 
 export interface SaveData {
   abi: typeof ABI_VERSION;
+  /** Stable application-supplied work ID, absent for anonymous stories. */
+  storyId?: string;
+  /** Application save schema version. Legacy saves default to 1. */
+  saveVersion: number;
+  /** Execution compatibility key derived from passage IDs and reading plans. */
   story: string;
   present: Snapshot;
   past: Snapshot[];
@@ -145,7 +150,16 @@ export interface Transaction {
   afterCommit(callback: () => void): void;
 }
 
+export interface WorkDefinition {
+  /** Stable across compatible releases of one work. */
+  id: string;
+  /** Positive safe integer. Defaults to 1. */
+  saveVersion?: number;
+}
+
 export interface StoryOptions extends Behavior {
+  /** Application identity shared by every entry point of this work. */
+  work?: WorkDefinition;
   /** Initial passage id; required when a PassageSet has no unique `[start]` passage. */
   entry?: string;
   /** JSON state merged over StoryIR defaults, or used as the initial state for a PassageSet. */

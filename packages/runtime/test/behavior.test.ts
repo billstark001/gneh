@@ -34,7 +34,7 @@ B $x`;
   ]) {
     const s = story(source, 'inkdown', { ...options, ...initial });
     const before = s.save();
-    assert.throws(() => s.load(saved), /identity/i);
+    assert.throws(() => s.load(saved), { code: 'SAVE_EXECUTION' });
     assert.equal(s.save(), before);
   }
   const b = story(source, 'inkdown', { ...initial, flow: { projection: 'current' } });

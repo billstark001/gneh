@@ -17,6 +17,8 @@ test('@gneh/create copies an editable Vite application and never overwrites file
     createProject(destination);
     const manifest = JSON.parse(await fs.readFile(path.join(destination, 'package.json'), 'utf8'));
     assert.equal(manifest.name, 'my-story');
+    const work = await fs.readFile(path.join(destination, 'src/work.ts'), 'utf8');
+    assert.match(work, /id: '[a-f0-9-]{36}', saveVersion: 1/);
     assert.equal(manifest.scripts.dev, 'vite');
     assert.equal(manifest.dependencies.preact, undefined);
     assert.equal(manifest.dependencies['@gneh/runtime'], '^0.1.0');
@@ -35,6 +37,7 @@ test('@gneh/create copies an editable Vite application and never overwrites file
     assert.match(await fs.readFile(path.join(destination, 'vite.config.ts'), 'utf8'), /@gneh\/vite/);
     assert.match(await fs.readFile(path.join(destination, '.gitignore'), 'utf8'), /node_modules/);
     assert.throws(() => createProject(destination), /non-empty/);
+    assert.equal(await fs.readFile(path.join(destination, 'src/work.ts'), 'utf8'), work);
   } finally {
     await fs.rm(parent, { recursive: true, force: true });
   }
@@ -49,6 +52,11 @@ test('@gneh/create emits distinct native React, Preact and Vue projects', async 
     createProject(react, 'react');
     createProject(preact, 'preact');
     createProject(vue, 'vue');
+    const definitions = await Promise.all(
+      [react, preact, vue].map((directory) => fs.readFile(path.join(directory, 'src/work.ts'), 'utf8')),
+    );
+    assert.equal(new Set(definitions).size, 3);
+    for (const definition of definitions) assert.match(definition, /id: '[a-f0-9-]{36}', saveVersion: 1/);
     const reactManifest = JSON.parse(await fs.readFile(path.join(react, 'package.json'), 'utf8'));
     const preactManifest = JSON.parse(await fs.readFile(path.join(preact, 'package.json'), 'utf8'));
     const vueManifest = JSON.parse(await fs.readFile(path.join(vue, 'package.json'), 'utf8'));
