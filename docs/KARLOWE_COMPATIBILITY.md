@@ -1,6 +1,6 @@
 # Karlowe compatibility design
 
-Karlowe is a Harlowe source frontend for gneh, not a second Harlowe runtime. Its compatibility boundary is observable story behavior that can be expressed without assuming a DOM, Twine's passage elements, or Harlowe's private macro protocol.
+Karlowe is a gneh frontend with a Harlowe-like portable profile. It aims to let authors achieve familiar results using gneh's execution model. A different spelling or an explicit helper can be a good fit when the original construct relies on different value semantics or on Harlowe's document model. See [the scope of the narrative kernel](decisions/0003-scope-of-the-narrative-kernel.md).
 
 ## Frontend pipeline
 

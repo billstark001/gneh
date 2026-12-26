@@ -10,6 +10,8 @@
 
 All three languages use the same Twee 3 passage container and metadata merger. A navigable passage and an embedded component are the same typed `Fragment`.
 
+gneh aims to let authors build and maintain rich stories through public interfaces. Applications can combine story code, ordinary npm libraries and replaceable host services. [How we decide what belongs in the kernel](docs/decisions/0003-scope-of-the-narrative-kernel.md) explains how we evaluate new features and compatibility requests.
+
 ## Create and run a project
 
 Node.js 22.16 or newer is required. New applications use the standard npm initializer and Vite workflow:

@@ -2,6 +2,8 @@
 
 ## The central boundary
 
+[Decision 0003](decisions/0003-scope-of-the-narrative-kernel.md) explains how to choose between application code, optional libraries, runtime facilities, IR and authoring syntax.
+
 ```text
 Inkdown ─────┐
 Karlowe ─────┼─> semantic IR ─┬─> interpreter ─┐

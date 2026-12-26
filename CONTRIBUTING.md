@@ -15,6 +15,8 @@ End-to-end language behavior belongs in `packages/conformance/cases/*.md`; parse
 
 ## Boundary rules
 
+For feature proposals, describe the author's intended result and try it through the public APIs first. Identify any missing guarantee and explain why it belongs in the runtime, IR or language. See [the scope of the narrative kernel](docs/decisions/0003-scope-of-the-narrative-kernel.md).
+
 - `core` must not import a parser, DOM implementation, Vite, or an application shell.
 - `source` owns source containers and metadata, not language semantics.
 - `syntax` owns dialect-neutral scanning. It must not select an expression grammar or recognize a concrete dialect directive.
