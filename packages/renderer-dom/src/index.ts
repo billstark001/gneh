@@ -15,12 +15,7 @@ export {
   type ElementRuleOptions,
 } from './rules.js';
 export { metadataFeature } from './features/metadata.js';
-export {
-  activationFeature,
-  buttonTypeFeature,
-  choiceTargetFeature,
-  regionNameFeature,
-} from './features/interaction.js';
+export { activationFeature, buttonTypeFeature, regionNameFeature } from './features/interaction.js';
 export { imageFeature, linkFeature } from './features/resources.js';
 export { coreDOM } from './plugins/core.js';
 export { interactionDOM } from './plugins/interaction.js';
@@ -40,3 +35,4 @@ export type {
   ExtensionRenderer,
 } from './types.js';
 export * from './story.js';
+export { bindBrowserHistory } from './history.js';

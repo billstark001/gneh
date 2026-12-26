@@ -4,6 +4,8 @@ Keyed DOM backend for gneh semantic views. DOM reconciliation is separate from D
 
 `mountStory` is an optional minimal adapter that connects one Story to one host. It installs no styles, document-level listeners, router, global registry, or application chrome. React, Vue and other renderers can subscribe to `Story` directly and need not use it.
 
+The default interaction plugin uses buttons for decisions and anchors for references. Modifier clicks preserve native browser behavior. Opt into hash navigation with `const unbind = bindBrowserHistory(story)` and call `unbind()` on teardown. See [Reading and navigation](../../docs/READING.md) for allowed URL props and deep links.
+
 ## Modules
 
 - `renderer.ts`: keyed reconciliation, focus preservation, lifecycle, and child reconciliation.
@@ -11,7 +13,7 @@ Keyed DOM backend for gneh semantic views. DOM reconciliation is separate from D
 - `rules.ts`: low-level rule and feature composition helpers.
 - `features/*`: reusable DOM behavior such as metadata, activation, URLs, and images.
 - `plugins/core.ts`: semantic content mapped to default HTML elements.
-- `plugins/interaction.ts`: region, choice, and button behavior.
+- `plugins/interaction.ts` handles regions, references, decisions and action buttons.
 - `plugins/controls.ts`: exact `control:select` and `control:checkbox` implementations.
 - `plugins/presentation.ts`: built-in presentation extensions and unsupported handling.
 - `plugins/extensions.ts`: compatibility adapter for the previous extension renderer map.

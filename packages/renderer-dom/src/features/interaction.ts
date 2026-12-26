@@ -7,6 +7,20 @@ export function activationFeature(): ElementFeature {
       let current: View | undefined;
 
       const activate = (event: Event) => {
+        if (event.defaultPrevented) return;
+        if (current?.kind === 'reference') {
+          const mouse = event as MouseEvent;
+          if (
+            mouse.ctrlKey ||
+            mouse.metaKey ||
+            mouse.shiftKey ||
+            mouse.altKey ||
+            mouse.button > 0 ||
+            element.hasAttribute('download') ||
+            (element.getAttribute('target') || '_self') !== '_self'
+          )
+            return;
+        }
         event.preventDefault();
         try {
           current?.activate?.();
@@ -35,19 +49,6 @@ export function regionNameFeature(): ElementFeature {
       return {
         update(view) {
           element.dataset.region = String(view.attrs?.name ?? '');
-        },
-      };
-    },
-  };
-}
-
-export function choiceTargetFeature(): ElementFeature {
-  return {
-    attach(element) {
-      const anchor = element as HTMLAnchorElement;
-      return {
-        update(view) {
-          anchor.href = `#${encodeURIComponent(String(view.attrs?.target ?? ''))}`;
         },
       };
     },
