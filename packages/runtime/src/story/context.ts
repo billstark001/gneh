@@ -52,7 +52,7 @@ export interface ContextRuntimeHooks {
   include(target: string | AnyFragment, props: object, frame: Frame, key: string): View[];
   updateRegion(frame: Frame, name: string, update: () => void): void;
   publish(name: string, value: unknown): void;
-  host: ((operation: string, args: readonly unknown[]) => unknown) | undefined;
+  host: ((operation: string, args: readonly unknown[], phase: EvaluationPhase) => unknown) | undefined;
   runtimeExtension(id: string): RuntimeExtension | undefined;
 }
 
@@ -259,7 +259,7 @@ class FragmentContextImpl implements FragmentContext {
   host(operation: string, args: unknown[] = []): unknown {
     this.#alive();
     invariant(this.#hooks.host, 'HOST_CAPABILITY', `Host operation is unavailable: ${operation}`);
-    return this.#hooks.host(operation, args);
+    return this.#hooks.host(operation, args, this.#phase);
   }
 
   invokeExtension(

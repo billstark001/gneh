@@ -164,13 +164,15 @@ export class Story {
       updateRegion: (frame, name, update) => this.#updateRegion(frame, name, update),
       publish: (name, value) => this.#publish(name, value),
       host: host
-        ? (operation, args) => {
+        ? (operation, args, phase) => {
             invariant(
               !this.browsing.active || !this.rendering,
               'REFERENCE_EFFECT',
               'Reference entry cannot run host operations. Use a reader action.',
             );
-            return host(operation, args, this);
+            // Rendering may repeat. Only a one-shot entry effect or a reader action can stage work.
+            const tx = phase === 'render' || this.skipEnter ? undefined : this.lifecycle.transaction;
+            return host(operation, args, this, tx);
           }
         : undefined,
       runtimeExtension: (id) => this.options.runtimeExtensions?.[id],

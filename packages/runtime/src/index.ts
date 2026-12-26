@@ -29,4 +29,5 @@ export type {
   Snapshot,
   StoryOptions,
   TraceEvent,
+  Transaction,
 } from './api-types.js';

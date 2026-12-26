@@ -1,6 +1,6 @@
-import { Story, type PassageSet, type StoryOptions } from '@gneh/runtime';
+import { Story, type PassageSet, type StoryOptions, type Transaction } from '@gneh/runtime';
 
-function browserHost(operation: string, args: readonly unknown[], story: Story): unknown {
+function browserHost(operation: string, args: readonly unknown[], story: Story, tx?: Transaction): unknown {
   const slot = String(args[0] ?? 'default');
   switch (operation) {
     case 'prompt':
@@ -10,9 +10,12 @@ function browserHost(operation: string, args: readonly unknown[], story: Story):
     case 'restart':
       window.location.reload();
       return;
-    case 'save':
-      localStorage.setItem(`gneh:slot:${slot}`, story.save());
-      return true;
+    case 'save': {
+      if (!tx) throw new Error('Save requires an entry effect or action.');
+      const snapshot = story.save();
+      tx.afterCommit(() => localStorage.setItem(`gneh:slot:${slot}`, snapshot));
+      return null;
+    }
     case 'load': {
       const saved = localStorage.getItem(`gneh:slot:${slot}`);
       if (saved) story.load(saved);

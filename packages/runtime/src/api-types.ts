@@ -139,6 +139,12 @@ export interface Behavior {
   };
 }
 
+/** A synchronous operation's capability to schedule irreversible work. */
+export interface Transaction {
+  /** Enqueue a callback while this operation is active. A replacement or rollback cancels it. */
+  afterCommit(callback: () => void): void;
+}
+
 export interface StoryOptions extends Behavior {
   /** Initial passage id; required when a PassageSet has no unique `[start]` passage. */
   entry?: string;
@@ -161,7 +167,7 @@ export interface StoryOptions extends Behavior {
   /** Injectable wall clock used by timer suspensions. Defaults to Date.now. */
   now?: () => number;
   /** Renderer/application-owned effects. The story kernel never reaches for DOM or browser globals. */
-  host?: (operation: string, args: readonly unknown[], story: Story) => unknown;
+  host?: (operation: string, args: readonly unknown[], story: Story, tx?: Transaction) => unknown;
 }
 
 export interface ActiveSuspension {

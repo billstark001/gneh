@@ -32,3 +32,23 @@ Local passage code can read `ctx.mount.kind` in enter, render and actions. A `ro
 - A replacement restore owns the event. The abandoned operation, failed attempts, unavailable history moves and presentation-only updates emit no additional commit.
 
 A callback exception after commit leaves the timeline intact. The other callbacks still run. One error propagates directly and multiple errors propagate as an AggregateError. `story.onDispose` runs once after the frame cleanups when disposing the Story. An application that passes its own instance to a renderer also owns its disposal.
+
+## Host work after commit
+
+The optional fourth argument to `host(operation, args, story, tx)` is a `Transaction` during entry effects, setup, and actions. Rendering may repeat, so render-phase host queries do not receive a transaction. Forward the fourth argument when composing host adapters.
+
+```ts
+const host: StoryOptions['host'] = (operation, args, story, tx) => {
+  if (operation !== 'save' || !tx) throw new Error('Expected a save effect');
+  const slot = String(args[0] ?? 'default');
+  const snapshot = story.save();
+  tx.afterCommit(() => storage.setItem(slot, snapshot));
+  return null;
+};
+```
+
+The example captures the value at the call site. Moving `story.save()` inside the callback captures the settled position and timeline instead. A snapshot taken in the middle of an action still contains the prior undo and redo stacks. It has no instruction pointer for the rest of the action. The generated starter stages its script save at the call site. Its return value does not report future storage success. Toolbar saves between operations can still report a synchronous storage result.
+
+Nested actions and redirects share one transaction. Jobs run in registration order before global commit listeners, once view updates and traces have succeeded. Rollback discards the queue. Undo, redo, load and reset that replace an operation discard its queue and own a fresh one. Handles close before job delivery. Reusing a closed handle throws `TRANSACTION_CLOSED`.
+
+Callbacks run synchronously. The runtime does not await promises. Handle asynchronous errors in application code. A synchronous write error propagates after commit, so retry the write independently of the story action.
