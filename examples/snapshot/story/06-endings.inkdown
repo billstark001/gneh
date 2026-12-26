@@ -19,9 +19,9 @@ It is not a happy ending. It is the first ending that does not need either woman
 Unlocked by trust, honesty, and the terrifying possibility of separate lives.
 :::
 
-[[Review the case file -> CaseNotes]]
+[[? Review the case file -> CaseNotes]]
 
-[[Begin again -> Start]]
+[[! Begin again -> Start]]
 
 :: KeyReturned {"title":"Ending 2 / A Key Returned","scene":"dawn"}
 @do $ending = "A Key Returned"
@@ -45,9 +45,9 @@ a white truck with matching doors. You learn not to call every silence abandonme
 Care is not clean just because nobody sends an invoice.
 :::
 
-[[Review the case file -> CaseNotes]]
+[[? Review the case file -> CaseNotes]]
 
-[[Begin again -> Start]]
+[[! Begin again -> Start]]
 
 :: TermsAndConditions {"title":"Ending 3 / Terms and Conditions","scene":"yard"}
 @do $ending = "Terms and Conditions"
@@ -71,9 +71,9 @@ The signatures are cautious. So is the first kiss after.
 The paperwork is clean. The people remain complicated.
 :::
 
-[[Review the case file -> CaseNotes]]
+[[? Review the case file -> CaseNotes]]
 
-[[Begin again -> Start]]
+[[! Begin again -> Start]]
 
 :: BusinessPartners {"title":"Ending 4 / Unfortunately","scene":"yard"}
 @do $ending = "Unfortunately"
@@ -98,9 +98,9 @@ This is not a wedding. For both of you, it is close enough.
 Love survives as a jointly held liability.
 :::
 
-[[Review the case file -> CaseNotes]]
+[[? Review the case file -> CaseNotes]]
 
-[[Begin again -> Start]]
+[[! Begin again -> Start]]
 
 :: WomenOwned {"title":"Ending 5 / Women-Owned","scene":"yard"}
 @do $ending = "Women-Owned"
@@ -129,9 +129,9 @@ Both of you laugh because stopping would require an answer.
 The truck is finally legal. Nothing else is.
 :::
 
-[[Review the case file -> CaseNotes]]
+[[? Review the case file -> CaseNotes]]
 
-[[Begin again -> Start]]
+[[! Begin again -> Start]]
 
 :: HonestWreck {"title":"Ending 6 / The Honest Wreck","scene":"dawn"}
 @do $ending = "The Honest Wreck"
@@ -154,9 +154,9 @@ unknown number. You do not save it under evidence.
 Some endings are only clean because they leave nothing attached.
 :::
 
-[[Review the case file -> CaseNotes]]
+[[? Review the case file -> CaseNotes]]
 
-[[Begin again -> Start]]
+[[! Begin again -> Start]]
 
 :: LockedRoom {"title":"Ending 0 / The Locked Room","scene":"kitchen"}
 @do $ending = "The Locked Room"
@@ -179,7 +179,7 @@ In the morning you discuss a loan.
 She returned. You decide not to ask whether that means you won.
 :::
 
-[[Review the case file -> CaseNotes]]
+[[? Review the case file -> CaseNotes]]
 
-[[Begin again -> Start]]
+[[! Begin again -> Start]]
 

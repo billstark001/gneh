@@ -1,16 +1,13 @@
 <!doctype html>
-<html lang="en" data-gneh-environment="visual-novel">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta
-      name="description"
-      content="No Clean Getaway — a toxic romance presented in gneh's visual-novel environment."
-    />
+    <meta name="description" content="No Clean Getaway — an interactive visual novel made with gneh." />
     <title>No Clean Getaway</title>
   </head>
   <body>
-    <div id="app" class="gneh-app" data-environment="visual-novel" data-scene="yard">
+    <div id="app" class="gneh-app" data-scene="yard">
       <div class="scene-backdrop" aria-hidden="true"></div>
       <div class="scene-vignette" aria-hidden="true"></div>
 
@@ -38,21 +35,19 @@
         </div>
 
         <aside class="quick-menu" aria-label="Visual novel controls">
-          <button id="undo" type="button">Back</button>
-          <button id="redo" type="button">Forward</button>
+          <button id="undo" type="button">Undo decision</button>
+          <button id="redo" type="button">Redo decision</button>
           <button id="save" type="button">Quick Save</button>
           <button id="load" type="button">Quick Load</button>
           <button id="reset" type="button">Restart</button>
         </aside>
-
-        <section id="choices" class="choice-overlay" aria-label="Choices"></section>
 
         <section id="dialogue-window" class="dialogue-window" aria-label="Dialogue" tabindex="0">
           <div class="dialogue-ornament" aria-hidden="true"><i></i><span>MARLOWE BAY · 02:17</span></div>
           <article id="story" aria-live="polite"></article>
           <footer class="advance-bar">
             <output id="app-status" aria-live="polite">Click the dialogue box or press Space to continue.</output>
-            <span id="beat-counter">01 / 01</span>
+            <button id="back" type="button" hidden>Return to story</button>
             <button id="next" type="button" aria-label="Next line">NEXT <b>▶</b></button>
           </footer>
         </section>

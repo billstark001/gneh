@@ -16,13 +16,13 @@
   <body>
     <a class="skip-link" href="#story">Skip to article</a>
     <header class="site-header">
-      <a class="brand" href="./" aria-label="Opinion Dynamics Primer home">
+      <a class="brand" href="#Primer" aria-label="Opinion Dynamics Primer home">
         <span class="brand-mark" aria-hidden="true">O∿</span>
         <span><strong>Opinion Dynamics</strong><small>field primer</small></span>
       </a>
       <div class="header-actions" aria-label="Reading tools">
-        <button type="button" data-command="undo">Undo</button>
-        <button type="button" data-command="redo">Redo</button>
+        <button type="button" data-command="back">Back</button>
+        <button type="button" data-command="forward">Forward</button>
         <button type="button" data-command="save">Save</button>
         <button type="button" data-command="load">Load</button>
       </div>
@@ -44,6 +44,7 @@
         </div>
         <article id="story" tabindex="-1"></article>
         <footer class="article-footer">
+          <button type="button" data-command="next" hidden>Continue reading</button>
           <p id="app-context"></p>
           <output id="app-status" aria-live="polite"></output>
         </footer>

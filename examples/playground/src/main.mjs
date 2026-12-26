@@ -1,5 +1,5 @@
-import { mountStory } from '@gneh/renderer-dom';
-import { definePassages } from '@gneh/runtime';
+import { bindBrowserHistory, mountStory } from '@gneh/renderer-dom';
+import { definePassages, storyFlow } from '@gneh/runtime';
 import project from '../gneh.config.json';
 import main from '../story/main.inkdown';
 import reading from '../story/reading.karlowe';
@@ -14,18 +14,25 @@ const redo = document.querySelector('#redo');
 const save = document.querySelector('#save');
 const load = document.querySelector('#load');
 const reset = document.querySelector('#reset');
-const saveKey = 'gneh:nocturne-house';
+const next = document.querySelector('#next');
+const back = document.querySelector('#back');
+const saveKey = 'gneh:nocturne-house:v2';
 
-if (!host || !route || !status || !undo || !redo || !save || !load || !reset) {
+if (!host || !route || !status || !undo || !redo || !save || !load || !reset || !next || !back) {
   throw new Error('Missing playground application shell');
 }
 
 document.title = project.title;
 
 const app = mountStory(host, definePassages(main, reading, vault), {
+  ...storyFlow,
   entry: project.entry,
   state: structuredClone(project.state),
 });
+
+const unbind = bindBrowserHistory(app.story);
+next.onclick = () => app.story.advance();
+back.onclick = () => app.story.back();
 
 function announce(message) {
   status.textContent = message;
@@ -33,6 +40,8 @@ function announce(message) {
 
 function updateChrome() {
   route.textContent = app.story.current;
+  next.hidden = app.story.suspension?.resume.type !== 'manual';
+  back.hidden = !app.story.canBack;
   undo.disabled = !app.story.canUndo;
   redo.disabled = !app.story.canRedo;
   load.disabled = localStorage.getItem(saveKey) === null;
@@ -65,13 +74,13 @@ reset.addEventListener('click', () => {
 });
 
 const unsubscribeChrome = app.story.subscribe(updateChrome);
-updateChrome();
 
 window.gnehApp = app;
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     unsubscribeChrome();
+    unbind();
     app.dispose();
   });
 }

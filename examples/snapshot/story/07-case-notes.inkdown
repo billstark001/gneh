@@ -1,4 +1,4 @@
-:: CaseNotes {"title":"Case File / What the Story Remembers","scene":"file"}
+:: CaseNotes {"title":"Case File / What the Story Remembers","scene":"file","flow":{"segmentation":"explicit","projection":"revealed","reading":"continuous"}}
 # Case file
 
 @Chapter("PERSISTENT STATE", "What the story remembers")

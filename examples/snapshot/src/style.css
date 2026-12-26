@@ -1,6 +1,6 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,600&display=swap');
 
-:root[data-gneh-environment='visual-novel'] {
+:root {
   color: #f8f2ef;
   background: #100c14;
   font-family: 'Newsreader', Georgia, serif;
@@ -34,7 +34,7 @@ button {
   font: inherit;
 }
 
-.gneh-app[data-environment='visual-novel'] {
+.gneh-app {
   position: relative;
   min-height: 100vh;
   min-height: 100dvh;
@@ -260,34 +260,11 @@ button {
   opacity: 0.3;
 }
 
-.choice-overlay {
-  position: absolute;
-  top: 18%;
-  right: max(5vw, 2rem);
-  left: max(5vw, 2rem);
-  z-index: 5;
-  display: grid;
-  gap: 0.65rem;
-  max-width: 50rem;
-  margin: auto;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(1rem);
-  transition:
-    opacity 220ms ease,
-    transform 220ms ease;
-}
-
-.choice-overlay[data-visible] {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(0);
-}
-
-.choice-overlay a,
-.choice-overlay button {
+#story .gneh-choice {
   display: grid;
   grid-template-columns: auto 1fr auto;
+  margin-top: 0.45rem;
+  cursor: pointer;
   gap: 0.9rem;
   align-items: center;
   width: 100%;
@@ -307,22 +284,19 @@ button {
     background 150ms ease;
 }
 
-.choice-overlay a::before,
-.choice-overlay button::before {
+#story .gneh-choice::before {
   color: var(--coral);
   content: '◆';
   font-size: 0.55rem;
 }
 
-.choice-overlay a::after {
+#story .gneh-choice::after {
   color: var(--amber);
   content: '→';
 }
 
-.choice-overlay a:hover,
-.choice-overlay a:focus-visible,
-.choice-overlay button:hover,
-.choice-overlay button:focus-visible {
+#story .gneh-choice:hover,
+#story .gneh-choice:focus-visible {
   border-color: var(--coral);
   background: linear-gradient(90deg, rgb(63 28 50 / 96%), rgb(99 42 62 / 90%));
   outline: none;
@@ -350,10 +324,6 @@ button {
   outline-offset: 3px;
 }
 
-.dialogue-window[data-decision] {
-  opacity: 0.55;
-}
-
 .dialogue-ornament {
   position: absolute;
   top: -0.65rem;
@@ -375,7 +345,9 @@ button {
 }
 
 #story {
-  min-height: 7.3rem;
+  min-height: min(7.3rem, 32dvh);
+  max-height: max(5rem, calc(100dvh - 13rem));
+  overflow-y: auto;
   color: var(--ink);
   font-size: clamp(1.05rem, 2.2vw, 1.42rem);
   line-height: 1.55;
@@ -416,11 +388,22 @@ button {
 }
 
 #story a,
-#story button {
+#story .gneh-button {
   color: var(--teal);
 }
 
-.chapter-card > p:first-child {
+#story .gneh-button {
+  padding: 0.5rem 1rem;
+  background: transparent;
+  border: 1px solid currentColor;
+  cursor: pointer;
+}
+
+#story [data-extension='chapter'] p {
+  margin: 0;
+}
+
+[data-tokens~='chapter-card'] > p:first-child {
   color: var(--coral);
   font:
     0.6rem 'DM Mono',
@@ -428,15 +411,15 @@ button {
   letter-spacing: 0.14em;
 }
 
-.dialogue {
+[data-tokens~='dialogue'] {
   position: relative;
-  padding-top: 1.05rem;
+  padding-top: 1.75rem;
 }
 
-.dialogue .gneh-speaker {
+[data-tokens~='dialogue'] .gneh-speaker {
   position: absolute;
-  top: -2.8rem;
-  left: -0.2rem;
+  top: 0;
+  left: 0;
   min-width: 9rem;
   padding: 0.48rem 1.1rem;
   border: 1px solid rgb(255 235 230 / 42%);
@@ -451,25 +434,25 @@ button {
   transform: skewX(-8deg);
 }
 
-.dialogue .gneh-speaker + div {
+[data-tokens~='dialogue'] .gneh-speaker + div {
   font-size: clamp(1.1rem, 2.4vw, 1.52rem);
 }
 
-.discovery,
-.ending-card,
-.story-pulse,
-.case-file,
-.case-entry {
+[data-tokens~='discovery'],
+[data-tokens~='ending-card'],
+[data-tokens~='story-pulse'],
+[data-tokens~='case-file'],
+[data-tokens~='case-entry'] {
   padding-left: 1rem;
   border-left: 2px solid var(--teal);
 }
 
-.ending-card {
+[data-tokens~='ending-card'] {
   border-color: var(--amber);
   text-align: center;
 }
 
-.ending-card strong {
+[data-tokens~='ending-card'] strong {
   color: var(--amber);
   font:
     500 0.78rem 'DM Mono',
@@ -477,9 +460,9 @@ button {
   letter-spacing: 0.12em;
 }
 
-.story-pulse,
-.case-file,
-.case-entry {
+[data-tokens~='story-pulse'],
+[data-tokens~='case-file'],
+[data-tokens~='case-entry'] {
   font:
     0.72rem/1.6 'DM Mono',
     monospace;
@@ -492,7 +475,7 @@ button {
 
 .advance-bar {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: 1fr auto;
   gap: 1rem;
   align-items: center;
   min-height: 2rem;
@@ -513,11 +496,6 @@ button {
 
 .advance-bar output[data-error] {
   color: var(--coral);
-}
-
-#beat-counter {
-  color: var(--muted);
-  font-size: 0.55rem;
 }
 
 .advance-bar button {
@@ -582,40 +560,17 @@ button {
   }
 
   #story {
-    min-height: 8rem;
+    min-height: min(8rem, 32dvh);
     font-size: 1.05rem;
   }
 
-  .choice-overlay {
-    top: 14%;
-    right: 0.8rem;
-    left: 0.8rem;
-  }
-
-  .choice-overlay a,
-  .choice-overlay button {
+  #story .gneh-choice {
     padding: 0.8rem;
     font-size: 0.62rem;
   }
 
   .advance-bar output {
     display: none;
-  }
-
-  .advance-bar {
-    grid-template-columns: 1fr auto;
-  }
-
-  #beat-counter {
-    justify-self: end;
-  }
-
-  .advance-bar button {
-    grid-column: 2;
-  }
-
-  .dialogue .gneh-speaker {
-    top: -2.55rem;
   }
 }
 

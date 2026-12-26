@@ -57,7 +57,7 @@ A fraction of agents inside one run is not the same thing as the probability of 
 - Move from agents to [[mesoscopic descriptions -> Mesoscopic]].
 - Finish with [[finite-system outcomes -> Outcomes]] and the [[reading map -> ReadingMap]].
 
-[[Open the interactive concept lab -> ModelLab({label: "Bounded-confidence concept lab"})]]
+[[? Open the interactive concept lab -> ModelLab({label: "Bounded-confidence concept lab"})]]
 
 :: BoundedConfidence [foundations] {"title":"Bounded confidence","group":"Foundations","order":20}
 @TopicHeader({
@@ -221,7 +221,7 @@ Local drift, transient trajectories, relaxation times, and terminal probabilitie
 
 Continue to the [[reading map -> ReadingMap]] or return to [[mesoscopic descriptions -> Mesoscopic]].
 
-:: ReadingMap [overview] {"title":"Reading map","group":"Start here","order":70}
+:: ReadingMap [overview] {"title":"Reading map","group":"Start here","order":70,"flow":{"reading":"manual"}}
 @TopicHeader({
   eyebrow: "Orientation · no research results",
   title: "A two-paper reading map",
@@ -252,6 +252,8 @@ Add these concepts:
 This map does not name model variants, derived operators, experimental configurations, numerical findings, or proposed mechanisms from either paper.
 :::
 
+~>
+
 ## Implementation tour
 
 This example also serves as a gneh feature map:
@@ -261,7 +263,7 @@ This example also serves as a gneh feature map:
 - `latex-plugin.mjs` is an application-owned `renderer-dom` plugin backed by KaTeX;
 - `ModelLab.mjs` is a handwritten `definePassage()` with state, lifecycle, regions, and actions;
 - `main.mjs` uses `definePassages()` to compose native and compiled passages, then mounts them beside ordinary application chrome;
-- the host adds search, progress, undo, and local save/load without putting DOM authority in story source.
+- the host adds search, progress, browser navigation, and local save/load without putting DOM authority in story source.
 
 {{ formulaDescription }}
 

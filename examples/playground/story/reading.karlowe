@@ -20,6 +20,7 @@ different hand.
   The final shelf has no handle—only a keyhole and the faint scent of honey.
 ]
 
+~>
 |star-map>[
   The page shows a charcoal star-map. One mark is not a star, but a tiny square
   window sketched at the edge of everything.
@@ -39,7 +40,7 @@ different hand.
   (link-goto: "Take the warm key to the cellar", "Vault")
 ]
 
-[[Return to the entrance->Start]]
+[[! Return to the entrance->Start]]
 
 :: Status {"nav":false}
 INSIGHT: **$insight** · WARMTH: **$warmth** · SIGNAL: **$signal**

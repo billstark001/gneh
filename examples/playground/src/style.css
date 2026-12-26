@@ -1,6 +1,7 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,650&display=swap');
 
 :root {
+  scroll-padding-block-end: 7rem;
   color: #e8dfd0;
   background: #0d1518;
   font:
@@ -243,7 +244,10 @@ body::before {
     transform 160ms ease;
 }
 
-#story a {
+#story a,
+#story .gneh-choice {
+  cursor: pointer;
+  text-align: left;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -260,20 +264,23 @@ body::before {
   text-decoration: none;
 }
 
-#story a::after {
+#story .gneh-choice::after {
   color: var(--amber);
   content: '→';
 }
 
 #story a:hover,
-#story a:focus-visible {
+#story a:focus-visible,
+#story .gneh-choice:hover,
+#story .gneh-choice:focus-visible {
   border-color: var(--amber-soft);
   color: #fff4de;
   background: rgb(231 185 111 / 7%);
   transform: translateX(3px);
 }
 
-#story button {
+#story .gneh-button,
+.reading-tools button {
   margin: 0.75rem 0;
   padding: 0.75rem 1rem;
   border: 1px solid var(--amber-soft);
@@ -287,10 +294,22 @@ body::before {
   cursor: pointer;
 }
 
-#story button:hover,
-#story button:focus-visible {
+#story .gneh-button:hover,
+#story .gneh-button:focus-visible,
+.reading-tools button:hover,
+.reading-tools button:focus-visible {
   background: #f2c985;
   transform: translateY(-2px);
+}
+
+.chapter {
+  min-width: 0;
+}
+
+.reading-tools {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
 }
 
 #story ul {
@@ -318,7 +337,7 @@ body::before {
   content: '0' counter(notes);
 }
 
-.chapter-mark {
+[data-tokens~='chapter-mark'] {
   margin-bottom: 2.25rem;
   color: var(--muted);
   font-family: 'DM Mono', monospace;
@@ -327,7 +346,7 @@ body::before {
   text-transform: uppercase;
 }
 
-.chapter-mark strong {
+[data-tokens~='chapter-mark'] strong {
   display: inline-grid;
   width: 2rem;
   height: 2rem;
@@ -338,16 +357,16 @@ body::before {
   color: var(--amber);
 }
 
-.dialogue,
-.discovery,
-.ending-card {
+[data-tokens~='dialogue'],
+[data-tokens~='discovery'],
+[data-tokens~='ending-card'] {
   margin: 2rem 0;
   padding: 1.35rem 1.5rem;
   border-left: 2px solid var(--amber);
   background: #111a1d;
 }
 
-.dialogue::before {
+#story .gneh-speaker {
   display: block;
   margin-bottom: 0.45rem;
   color: var(--amber);
@@ -355,23 +374,22 @@ body::before {
     0.6rem 'DM Mono',
     monospace;
   letter-spacing: 0.15em;
-  content: attr(data-speaker);
   text-transform: uppercase;
 }
 
-.discovery {
+[data-tokens~='discovery'] {
   border-color: var(--moss);
   color: #cad4c7;
 }
 
-.ending-card {
+[data-tokens~='ending-card'] {
   margin-top: 3rem;
   border: 1px solid var(--amber-soft);
   background: rgb(231 185 111 / 6%);
   text-align: center;
 }
 
-.house-status {
+[data-tokens~='house-status'] {
   margin: 2.5rem 0;
   padding: 0.85rem;
   border: 1px solid var(--line);
@@ -383,11 +401,11 @@ body::before {
   text-align: center;
 }
 
-.house-status strong {
+[data-tokens~='house-status'] strong {
   color: var(--amber);
 }
 
-.night-meter {
+[data-tokens~='night-meter'] {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 0.25rem 1rem;
@@ -399,18 +417,18 @@ body::before {
   font-family: 'DM Mono', monospace;
 }
 
-.night-meter span {
+[data-tokens~='night-meter'] span {
   color: var(--muted);
   font-size: 0.62rem;
   letter-spacing: 0.13em;
 }
 
-.night-meter strong {
+[data-tokens~='night-meter'] strong {
   color: var(--amber);
   font-size: 1.2rem;
 }
 
-.night-meter i {
+[data-tokens~='night-meter'] i {
   grid-column: 1 / -1;
   color: var(--moss);
   font-size: 0.6rem;

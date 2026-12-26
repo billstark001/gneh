@@ -129,7 +129,8 @@ input:focus-visible,
 }
 
 .header-actions button,
-#story .gneh-button {
+#story .gneh-button,
+.article-footer button {
   padding: 0.45rem 0.72rem;
   border: 1px solid var(--line);
   border-radius: 0.4rem;
@@ -139,7 +140,8 @@ input:focus-visible,
 }
 
 .header-actions button:hover,
-#story .gneh-button:hover {
+#story .gneh-button:hover,
+.article-footer button:hover {
   border-color: var(--green);
   color: var(--green-dark);
 }
@@ -201,7 +203,8 @@ input:focus-visible,
   gap: 0.16rem;
 }
 
-.nav-list button {
+.nav-list a {
+  text-decoration: none;
   width: 100%;
   padding: 0.44rem 0.6rem;
   border: 0;
@@ -212,12 +215,12 @@ input:focus-visible,
   text-align: left;
 }
 
-.nav-list button:hover {
+.nav-list a:hover {
   color: var(--green-dark);
   background: rgb(21 89 67 / 7%);
 }
 
-.nav-list button[aria-current='page'] {
+.nav-list a[aria-current='page'] {
   color: var(--green-dark);
   background: var(--mint);
   font-weight: 750;
@@ -333,7 +336,8 @@ input:focus-visible,
   font-weight: 720;
 }
 
-#story .gneh-button {
+#story .gneh-button,
+.article-footer button {
   margin: 0.35rem 0.5rem 0.35rem 0;
 }
 

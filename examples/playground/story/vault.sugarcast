@@ -11,6 +11,7 @@ The brass key opens a door disguised as wallpaper. Below it, the cellar is warm
 with furnace breath. Jars of summer peaches glow on the shelves like captured
 sunsets.
 
+~>
 At the foot of the stairs crouches a shape in Mara's oldest quilt. It has no face,
 only a hollow filled with slow-turning stars. Three black thorns pin its shadow to
 the floor.
@@ -41,7 +42,7 @@ a stove. It points toward the observatory.
 
 [[Climb to the listening room->Observatory]]
 
-[[Read the field notes->FieldNotes]]
+[[? Read the field notes->FieldNotes]]
   <</if>>
 <</if>>
 

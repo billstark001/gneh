@@ -69,7 +69,7 @@ export default definePassage({
               );
           }),
           v.button('Restore computed interpretation', () => ctx.region('interpretation').reset()),
-          v.choice('Back to the primer', passages.Primer.id, () => ctx.navigate(passages.Primer)),
+          ctx.link('Back to the primer', passages.Primer.id, {}, 'reference'),
         ],
         'interpretation',
       ),

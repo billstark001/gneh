@@ -58,11 +58,11 @@ keys. One is warm brass; its teeth resemble a tiny skyline.
 
 @HouseStatus()
 
-[[Enter the reading room - Karlowe -> ReadingRoom]]
+[[! Enter the reading room - Karlowe -> ReadingRoom]]
 
 [[Enter the vault - Sugarcast -> Vault]]
 
-[[Read the field notes -> FieldNotes]]
+[[? Read the field notes -> FieldNotes]]
 
 :: Observatory {"title":"04 / The Listening Room"}
 @action tuneSignal() {
@@ -84,6 +84,8 @@ keys. One is warm brass; its teeth resemble a tiny skyline.
 The observatory is smaller than it looked from below. A red blanket covers the
 chair. A plate waits with three sugared biscuits. Beyond the round window, the
 universe leans near enough to fog the pane.
+
+~>
 
 In the radio's green eye, something vast and lonely turns in its sleep.
 
@@ -115,7 +117,7 @@ SIGNAL: **{{ $signal }} / 3**
   [[Close the shutters and keep the old watch -> VigilEnding]]
 }
 
-[[Read the field notes before deciding -> FieldNotes]]
+[[? Read the field notes before deciding -> FieldNotes]]
 
 :: FieldNotes {"title":"Field notes / Persistent state and loops"}
 # Field notes
@@ -158,7 +160,7 @@ They seem less hungry now.
 You chose hospitality over certainty. The night will remember.
 :::
 
-[[Read what the night recorded -> FieldNotes]]
+[[? Read what the night recorded -> FieldNotes]]
 
 [[Begin another night -> Start]]
 
@@ -181,6 +183,6 @@ Neither of you is alone.
 You chose a careful kindness. The night will return when you are ready.
 :::
 
-[[Read what the night recorded -> FieldNotes]]
+[[? Read what the night recorded -> FieldNotes]]
 
 [[Begin another night -> Start]]
