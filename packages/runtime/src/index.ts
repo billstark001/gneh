@@ -5,7 +5,13 @@ export { defineFragment, definePassage } from './definitions/fragment.js';
 export { definePassageSet, definePassages } from './definitions/passage-set.js';
 export { Story } from './story/story.js';
 
+export { storyFlow, visualNovel, wiki } from './story/behavior.js';
+
 export type {
+  Behavior,
+  CheckpointKind,
+  ReadingPosition,
+  ReferenceChange,
   ActiveSuspension,
   AuthoredCallable,
   ContinuationSnapshot,

@@ -7,6 +7,8 @@ import type {
   FragmentProps,
   Json,
   Metadata,
+  NavigationIntent,
+  ResolvedFlow,
   PassageIR,
   RenderInput,
   ResumeCondition,
@@ -57,12 +59,20 @@ export interface ModuleBindingCell {
   set(value: unknown): void;
 }
 
-export interface Snapshot {
+export type ReferenceChange = 'push' | 'back' | 'forward' | 'replace';
+
+export interface ReadingPosition {
   current: string;
   props: Record<string, Json>;
+  reference: boolean;
+  continuations: Record<string, ContinuationSnapshot>;
+}
+
+export interface Snapshot extends ReadingPosition {
+  back: ReadingPosition[];
+  forward: ReadingPosition[];
   state: State;
   seed: number;
-  continuations: Record<string, ContinuationSnapshot>;
 }
 
 export interface ContinuationSnapshot {
@@ -86,15 +96,28 @@ export interface TraceEvent {
   state?: State;
 }
 
-export interface StoryOptions {
+export type CheckpointKind = 'decision' | 'action' | 'resume';
+
+export interface Behavior {
+  flow?: Partial<ResolvedFlow>;
+  navigation?: {
+    defaultIntent?: NavigationIntent;
+    /** Only explicitly listed JSON props can be encoded in a reference URL. */
+    referenceProps?: Readonly<Record<string, readonly string[]>>;
+  };
+  history?: {
+    checkpoints?: readonly CheckpointKind[];
+    limit?: number;
+  };
+}
+
+export interface StoryOptions extends Behavior {
   /** Initial passage id; required when a PassageSet has no unique `[start]` passage. */
   entry?: string;
   /** JSON state merged over StoryIR defaults, or used as the initial state for a PassageSet. */
   state?: State;
   /** Enable actions and mutable regions; set false for deterministic snapshot rendering. Defaults to true. */
   live?: boolean;
-  /** Maximum retained undo and redo snapshots. Zero disables history; defaults to 100. */
-  historyLimit?: number;
   /** Evaluation steps allowed per transaction or render pass. Defaults to 100,000. */
   maxSteps?: number;
   /** Trusted application values and Fragment bindings exposed to portable expressions. */
@@ -107,10 +130,6 @@ export interface StoryOptions {
   onTrace?: (event: TraceEvent) => void;
   /** Optional trusted compiler bridge used by explicit runtime wikification features. */
   wikify?: (source: string, dialect?: Dialect) => Fragment;
-  /** Projection for declarative flow segments. Defaults to all revealed segments. */
-  flow?: {
-    projection?: 'revealed' | 'current' | 'all';
-  };
   /** Injectable wall clock used by timer suspensions. Defaults to Date.now. */
   now?: () => number;
   /** Renderer/application-owned effects. The story kernel never reaches for DOM or browser globals. */

@@ -6,6 +6,7 @@ import {
   normalizeView,
   safeKey,
   type AnyFragment,
+  type NavigationIntent,
   type FragmentContext,
   type FragmentProps,
   type Fragment,
@@ -21,12 +22,16 @@ import {
   type InvocationPhase,
   type EvaluationPhase,
 } from '@gneh/core';
+import type { ResolvedBehavior } from './behavior.js';
 import type { Frame } from './frames.js';
 import { evaluateRenderInput } from './render.js';
 
 export interface ContextRuntimeHooks {
   readonly live: boolean;
-  readonly projection: 'revealed' | 'current' | 'all' | undefined;
+  behavior(frame: Frame): ResolvedBehavior;
+  referenceId(target: string, frame: Frame): string;
+  href(target: string, props: FragmentProps): string;
+  reference(target: string, props: FragmentProps): void;
   readonly wikify: ((source: string, dialect?: Dialect) => Fragment) | undefined;
   state(phase: EvaluationPhase): State;
   restoring(): boolean;
@@ -41,6 +46,7 @@ export interface ContextRuntimeHooks {
     key: string,
     resume: ResumeCondition,
     accept?: (value: Json | undefined, context: FragmentContext) => void,
+    reading?: 'boundary' | 'end',
   ): boolean;
   dispatch(action: () => void): void;
   include(target: string | AnyFragment, props: object, frame: Frame, key: string): View[];
@@ -64,6 +70,36 @@ class FragmentContextImpl implements FragmentContext {
     this.#phase = phase;
     this.#state = hooks.state(phase);
     this.#restoring = hooks.restoring();
+  }
+
+  get flow() {
+    return this.#hooks.behavior(this.#frame).flow;
+  }
+  get defaultIntent() {
+    return this.#hooks.behavior(this.#frame).defaultIntent;
+  }
+
+  link(
+    label: ViewInput,
+    target: string,
+    props: FragmentProps = {},
+    intent: NavigationIntent | 'default' = 'default',
+  ): View {
+    const children = normalizeView(label);
+    if ((intent === 'default' ? this.defaultIntent : intent) === 'reference') {
+      const id = this.#hooks.referenceId(target, this.#frame);
+      const href = this.#hooks.href(id, props);
+      return {
+        kind: 'reference',
+        attrs: { target: id, href },
+        children,
+        activate: () => {
+          this.#alive();
+          this.#hooks.reference(id, props);
+        },
+      };
+    }
+    return { kind: 'choice', attrs: { target }, children, activate: () => this.navigate(target, props) };
   }
 
   get live(): boolean {
@@ -157,7 +193,7 @@ class FragmentContextImpl implements FragmentContext {
     const value = initialize(this.#derive('enter'));
     const restored = this.#frame.restoredScopes.get(key);
     if (restored && value && typeof value === 'object' && !Array.isArray(value)) {
-      Object.assign(value as object, cloneState(restored));
+      Object.defineProperties(value as object, Object.getOwnPropertyDescriptors(cloneState(restored)));
       this.#frame.restoredScopes.delete(key);
     }
     this.#frame.locals.set(key, value);
@@ -196,16 +232,17 @@ class FragmentContextImpl implements FragmentContext {
 
   evaluate(input: RenderInput, key = 'nested') {
     this.#alive();
-    return evaluateRenderInput(this, input, `${this.#frame.key}/${key}`, this.#hooks.projection);
+    return evaluateRenderInput(this, input, `${this.#frame.key}/${key}`);
   }
 
   suspend(
     key: string,
     resume: ResumeCondition = { type: 'manual' },
     accept?: (value: Json | undefined, context: FragmentContext) => void,
+    reading?: 'boundary' | 'end',
   ): boolean {
     this.#alive();
-    return this.#hooks.installSuspension(this.#frame, key, resume, accept);
+    return this.#hooks.installSuspension(this.#frame, key, resume, accept, reading);
   }
 
   effect(key: string, action: (context: FragmentContext) => void): void {

@@ -9,6 +9,7 @@ import {
   type State,
   type View,
 } from '@gneh/core';
+import { storyFlow } from '../story/behavior.js';
 import { defineIRFragment } from './interpreter.js';
 import type { ModuleBindingCell } from '../api-types.js';
 
@@ -38,6 +39,9 @@ export function initializeModule(
     state,
     bindings,
     phase: 'enter',
+    flow: storyFlow.flow,
+    defaultIntent: 'decision',
+    link: () => unavailable('Navigation'),
     live: false,
     instanceId: 'primary',
     mountKey: 'primary',

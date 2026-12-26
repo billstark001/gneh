@@ -16,9 +16,10 @@ export function initializeStoryInput(
   register: (passage: AnyFragment) => void,
 ): StoryInitialization {
   invariant(
-    options.historyLimit === undefined || (Number.isSafeInteger(options.historyLimit) && options.historyLimit >= 0),
+    options.history?.limit === undefined ||
+      (Number.isSafeInteger(options.history?.limit) && options.history?.limit >= 0),
     'HISTORY_LIMIT',
-    'StoryOptions.historyLimit must be a non-negative safe integer.',
+    'StoryOptions.history.limit must be a non-negative safe integer.',
   );
   invariant(
     options.maxSteps === undefined || (Number.isSafeInteger(options.maxSteps) && options.maxSteps > 0),
@@ -29,11 +30,6 @@ export function initializeStoryInput(
     options.seed === undefined || (Number.isInteger(options.seed) && options.seed >= 0 && options.seed <= 4294967295),
     'RANDOM_SEED',
     'StoryOptions.seed must be an unsigned 32-bit integer.',
-  );
-  invariant(
-    options.flow?.projection === undefined || ['revealed', 'current', 'all'].includes(options.flow.projection),
-    'FLOW_PROJECTION',
-    'StoryOptions.flow.projection must be revealed, current, or all.',
   );
   const storyIR = input as StoryIR;
   if (typeof storyIR.abi === 'number' && Array.isArray(storyIR.passages)) {

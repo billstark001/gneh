@@ -1,4 +1,12 @@
-import type { ContentKind, Dialect, InvocationPhase, Metadata, PassageIR } from './ir.js';
+import type {
+  ContentKind,
+  Dialect,
+  InvocationPhase,
+  Metadata,
+  NavigationIntent,
+  PassageIR,
+  ResolvedFlow,
+} from './ir.js';
 import type { Json, Scalar, State } from './json.js';
 import { display } from './json.js';
 
@@ -22,6 +30,7 @@ export interface View {
     | 'text'
     | 'group'
     | 'choice'
+    | 'reference'
     | 'button'
     | 'region'
     /** Runtime-internal flow boundary; Story removes it before renderer delivery. */
@@ -43,6 +52,7 @@ export type ViewInput = View | View[] | Scalar | undefined;
 /** A renderer-neutral condition which can resume a suspended flow. */
 export type ResumeCondition =
   | { type: 'manual' }
+  | { type: 'decision' }
   | { type: 'timer'; durationMs: number; clock?: 'active' | 'wall' }
   | { type: 'signal'; name: string; filter?: Json }
   | { type: 'task'; operation: string; args?: Json[] };
@@ -55,6 +65,7 @@ export interface FlowLazy {
 
 export interface FlowSuspend {
   readonly kind: 'gneh.flow.suspend';
+  readonly purpose?: 'reading' | 'required';
   readonly id?: string;
   readonly resume: ResumeCondition;
   /** Store the JSON resume value in a continuation local with this name. */
@@ -106,11 +117,15 @@ export interface RegionHandle {
 }
 
 export interface FragmentContext extends EvaluationContext {
+  readonly flow: ResolvedFlow;
+  readonly defaultIntent: NavigationIntent;
+  /** Create a route link using the same intent and URL policy as authored links. */
+  link(label: ViewInput, target: string, props?: FragmentProps, intent?: NavigationIntent | 'default'): View;
   readonly live: boolean;
   readonly instanceId: string;
   /** Stable structural mount key used by continuation state. */
   readonly mountKey: string;
-  /** True only while rebuilding transient runtime structure from a save. */
+  /** True while rebuilding transient structure from a saved position or history entry. */
   readonly restoring: boolean;
   /** True after the current render pass reaches an unresolved suspension. */
   readonly suspended: boolean;
@@ -133,6 +148,7 @@ export interface FragmentContext extends EvaluationContext {
     key: string,
     resume?: ResumeCondition,
     accept?: (value: Json | undefined, ctx: FragmentContext) => void,
+    reading?: 'boundary' | 'end',
   ): boolean;
   /** Execute an initialization effect once; restoration marks it complete without replaying it. */
   effect(key: string, action: (ctx: FragmentContext) => void): void;
@@ -222,12 +238,12 @@ export const v = {
     id,
     render,
   }),
-  /** Suspend after a lazily rendered segment. */
+  /** Defer one segment and add a reading boundary if another instruction follows. */
   step: (render: (ctx: FragmentContext) => RenderInput, id?: string): Flow => ({
     kind: 'gneh.flow',
     nodes: [
       { kind: 'gneh.flow.lazy', id: id ? `${id}:content` : undefined, render },
-      { kind: 'gneh.flow.suspend', id, resume: { type: 'manual' } },
+      { kind: 'gneh.flow.suspend', purpose: 'reading', id, resume: { type: 'manual' } },
     ],
   }),
   suspend: (resume: ResumeCondition = { type: 'manual' }, id?: string, bind?: string): FlowSuspend => ({

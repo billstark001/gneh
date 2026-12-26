@@ -29,7 +29,7 @@ test('handwritten flows are lazy and resume one explicit step at a time', () => 
   assert.equal(s.advance(), true);
   assert.equal(text(s.view), 'FirstSecond');
   assert.equal(reached.at(-1), 'second');
-  assert.equal(s.advance(), true);
+  assert.equal(s.advance(), false, 'the final step does not consume an empty advance');
   assert.equal(s.suspension, undefined);
 });
 
@@ -124,10 +124,51 @@ test('keyed handwritten loops snapshot their items and resume by structural iden
   assert.equal(text(restored.view), 'B');
   assert.equal(restored.advance(), true);
   assert.equal(text(restored.view), 'C');
-  assert.equal(restored.advance(), true);
+  assert.equal(restored.advance(), false);
   assert.equal(restored.suspension, undefined);
   restored.mutate((state) => (state.items.at(-1).name = 'A2'));
   assert.equal(text(restored.view), 'A2');
+  restored.mutate((state) => state.items.unshift({ id: 'd', name: 'D' }));
+  assert.equal(text(restored.view), 'A2');
+  assert.equal(restored.suspension, undefined);
+});
+
+test('completed handwritten loops keep the reading position and honor new required waits', () => {
+  const passage = definePassage({
+    id: 'Loop',
+    render: () =>
+      v.flow(
+        v.each(
+          (ctx) => ctx.state.items,
+          (id) => id,
+          (id) =>
+            id === 'task' ? v.flow('Fetching', v.suspend({ type: 'task', operation: 'load' })) : v.step(() => id),
+        ),
+        'Tail',
+      ),
+  });
+  const create = () =>
+    new Story(definePassages(passage), {
+      entry: 'Loop',
+      state: { items: ['A', 'B'] },
+      flow: { projection: 'current' },
+    }).start();
+  const s = create();
+  s.mutate((state) => state.items.push('C'));
+  assert.equal(text(s.view), 'A');
+  s.advance();
+  assert.equal(text(s.view), 'B');
+  s.advance();
+  assert.equal(text(s.view), 'Tail');
+  const restored = create();
+  restored.load(s.save());
+  assert.equal(text(restored.view), 'Tail');
+  assert.equal(restored.advance(), false);
+  restored.mutate((state) => state.items.push('task'));
+  assert.equal(text(restored.view), 'Fetching');
+  assert.equal(restored.advance(), false);
+  assert.equal(restored.completeTask('load'), true);
+  assert.equal(text(restored.view), 'Tail');
 });
 
 test('an IR suspension inside a keyed each resumes the snapshotted iteration', () => {

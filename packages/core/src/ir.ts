@@ -65,6 +65,18 @@ export type Dialect = 'inkdown' | 'karlowe' | 'sugarcast';
 
 export type Metadata = Record<string, Json>;
 
+export type NavigationIntent = 'reference' | 'decision';
+
+export type ReadingRole = 'unit' | 'prefix' | 'attached';
+
+export interface ResolvedFlow {
+  readonly segmentation: 'explicit' | 'paragraph' | 'narrative';
+  readonly reading: 'manual' | 'continuous';
+  readonly projection: 'revealed' | 'current';
+  readonly decisions: 'inline' | 'grouped';
+  readonly roles: Readonly<Record<string, ReadingRole>>;
+}
+
 /** Serializable suspension descriptions. Expressions are resolved when reached. */
 export type ResumeConditionIR =
   | { type: 'manual' }

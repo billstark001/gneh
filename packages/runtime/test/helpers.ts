@@ -37,7 +37,8 @@ function all(nodes: Array<{ children?: any[] }>): any[] {
 export function click(instance: Story, label: string): void {
   const node = all(instance.view).find(
     (candidate) =>
-      ['button', 'choice'].includes(candidate.kind) && (candidate.text ?? text(candidate.children ?? [])) === label,
+      ['button', 'choice', 'reference'].includes(candidate.kind) &&
+      (candidate.text ?? text(candidate.children ?? [])) === label,
   );
   assert.ok(node, `Missing interactive node: ${label}`);
   node.activate();

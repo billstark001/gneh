@@ -136,7 +136,7 @@ test('loading with a zero history limit does not retain saved undo or redo entri
   assert.equal(source.canUndo, true);
   assert.equal(source.canRedo, true);
 
-  const loaded = story('Ready', 'inkdown', { state: { count: 0 }, historyLimit: 0 });
+  const loaded = story('Ready', 'inkdown', { state: { count: 0 }, history: { limit: 0 } });
   loaded.load(source.save());
   assert.equal(loaded.canUndo, false);
   assert.equal(loaded.canRedo, false);
@@ -267,14 +267,14 @@ test('random is deterministic, snapshotted, and forbidden during render', () => 
 });
 
 test('runtime limits cannot be disabled with non-finite or wrapping options', () => {
-  for (const options of [{ historyLimit: Infinity }, { maxSteps: NaN }, { seed: -1 }, { seed: 4294967296 }])
+  for (const options of [{ history: { limit: Infinity } }, { maxSteps: NaN }, { seed: -1 }, { seed: 4294967296 }])
     assert.throws(() => story('Hello', 'inkdown', options));
 });
 
 test('validated runtime limits are snapshotted instead of retaining the options object', () => {
-  const options = { state: { count: 0 }, historyLimit: 1 };
+  const options = { state: { count: 0 }, history: { limit: 1 } };
   const instance = story('Ready', 'inkdown', options);
-  options.historyLimit = Infinity;
+  options.history.limit = Infinity;
   instance.mutate((state) => (state.count += 1));
   instance.mutate((state) => (state.count += 1));
   assert.equal(instance.undo(), true);

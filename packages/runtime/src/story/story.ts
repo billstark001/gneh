@@ -18,6 +18,8 @@ import {
   type View,
   type EvaluationPhase,
 } from '@gneh/core';
+import { resolveBehavior, executionKey, type ResolvedBehavior } from './behavior.js';
+import { referenceURL, ReferenceHistory } from './references.js';
 import { deepReadonly } from '../internal/readonly.js';
 import { evaluateRenderInput } from './render.js';
 import { createCheckpoint, type RuntimeCheckpoint } from './transaction.js';
@@ -34,6 +36,8 @@ import type {
   TraceEvent,
   Passage,
   PassageSet,
+  ReadingPosition,
+  ReferenceChange,
 } from '../api-types.js';
 import type { Frame } from './frames.js';
 import { createFragmentContext, type ContextRuntimeHooks } from './context.js';
@@ -46,6 +50,8 @@ export class Story {
   readonly live: boolean;
   private readonly options: Readonly<StoryOptions>;
   private readonly identity: string;
+  private readonly policies = new WeakMap<AnyFragment, ResolvedBehavior>();
+  private readonly browsing = new ReferenceHistory();
   readonly #contextHooks: ContextRuntimeHooks;
 
   private readonly passageRegistry = new Map<string, AnyFragment>();
@@ -62,7 +68,7 @@ export class Story {
   private setupFrames = new Map<string, Frame>();
   private registry = new Map<string, unknown>();
   private visited = new Set<string>();
-  private listeners = new Set<(view: View[]) => void>();
+  private listeners = new Set<(view: View[], referenceChange?: ReferenceChange) => void>();
   private currentView: View[] = [];
   private steps = 0;
   private frameSerial = 0;
@@ -73,6 +79,7 @@ export class Story {
   private started = false;
   private skipEnter = false;
   private newFrames = false;
+  private pendingRestore?: () => void;
   private pendingRoute:
     | {
         id: string;
@@ -85,44 +92,91 @@ export class Story {
   private activeFlow:
     | {
         descriptor: ActiveSuspension;
+        reading: boolean;
         frame: Frame;
         accept?: (value: Json | undefined, ctx: FragmentContext) => void;
       }
     | undefined;
 
   constructor(input: StoryIR | PassageSet, options: StoryOptions = {}) {
-    this.options = { ...options, flow: options.flow ? { ...options.flow } : undefined };
+    resolveBehavior(options);
+    const referenceProps = options.navigation?.referenceProps ?? {};
+    invariant(
+      typeof referenceProps === 'object' &&
+        !Array.isArray(referenceProps) &&
+        Object.values(referenceProps).every(
+          (keys) => Array.isArray(keys) && keys.every((key) => typeof key === 'string'),
+        ),
+      'REFERENCE_PROPS',
+      'Expected a map of allowed reference property names.',
+    );
+    this.options = {
+      ...options,
+      flow: { ...options.flow, roles: { ...options.flow?.roles } },
+      navigation: { ...options.navigation, referenceProps: structuredClone(referenceProps) },
+      history: { ...options.history, checkpoints: options.history?.checkpoints?.slice() },
+    };
     this.live = this.options.live ?? true;
     const initialized = initializeStoryInput(input, this.options, (passage) => this.register(passage));
     this.route = initialized.route;
     this.values = initialized.values;
     this.setup = initialized.setup;
-    this.identity = [...this.passageRegistry.keys()].sort().join('|');
+    const plans = new Map<string, string[]>();
+    for (const id of [...this.passageRegistry.keys()].sort()) {
+      const key = executionKey(this.policy(this.resolve(id)));
+      if (!plans.has(key)) plans.set(key, []);
+      plans.get(key)!.push(id);
+    }
+    this.identity = JSON.stringify([...plans]);
     this.seed = (options.seed ?? 123456789) >>> 0;
     const host = this.options.host;
     this.#contextHooks = {
       live: this.live,
-      projection: this.options.flow?.projection,
+      behavior: (frame) => this.policy(frame.fragment),
+      referenceId: (target, frame) => this.resolve(target, frame).id,
+      href: (target, props) => this.href(target, props),
+      reference: (target, props) => this.reference(target, props),
       wikify: this.options.wikify,
-      state: (phase) => (phase === 'render' ? deepReadonly(this.values) : this.values),
+      state: (phase) =>
+        phase === 'render' || (phase === 'enter' && this.browsing.active && !this.settingUp)
+          ? deepReadonly(this.values)
+          : this.values,
       restoring: () => this.skipEnter,
-      suspended: () => !!this.activeFlow,
+      suspended: () => !!(this.activeFlow || this.pendingRoute || this.pendingRestore),
       bindings: () => ({ ...this.options.bindings, ...Object.fromEntries(this.registry) }),
       step: () => this.#step(),
       random: (min, max) => this.#random(min, max),
       navigate: (target, props, frame, phase) => this.#performNavigation(target, props, frame, phase),
       mutate: (fn) => this.mutate(fn),
-      installSuspension: (frame, key, resume, accept) => this.#installSuspension(frame, key, resume, accept),
+      installSuspension: (...args) => this.#installSuspension(...args),
       dispatch: (action) => this.transact('action', action),
       include: (target, props, frame, key) => this.#include(target, props, frame, key),
       updateRegion: (frame, name, update) => this.#updateRegion(frame, name, update),
       publish: (name, value) => this.#publish(name, value),
-      host: host ? (operation, args) => host(operation, args, this) : undefined,
+      host: host
+        ? (operation, args) => {
+            invariant(
+              !this.browsing.active || !this.rendering,
+              'REFERENCE_EFFECT',
+              'Reference entry cannot run host operations. Use a reader action.',
+            );
+            return host(operation, args, this);
+          }
+        : undefined,
       runtimeExtension: (id) => this.options.runtimeExtensions?.[id],
     };
     this.resolve(this.route);
     this.initialState = cloneState(this.values);
     this.initialRoute = this.route;
+  }
+
+  private policy(fragment: AnyFragment): ResolvedBehavior {
+    let value = this.policies.get(fragment);
+    if (!value) {
+      value = resolveBehavior(this.options, fragment.metadata);
+      this.policies.set(fragment, value);
+    }
+    return value;
   }
 
   get state(): Readonly<State> {
@@ -188,6 +242,7 @@ export class Story {
         this.values = before.state;
         this.seed = before.seed;
         this.pendingRoute = undefined;
+        this.pendingRestore = undefined;
         this.renderDepth = 0;
         this.started = false;
         this.registry.clear();
@@ -197,22 +252,31 @@ export class Story {
     }
     return this;
   }
-  subscribe(listener: (view: View[]) => void): () => void {
+  subscribe(listener: (view: View[], referenceChange?: ReferenceChange) => void): () => void {
+    this.start();
     this.listeners.add(listener);
-    listener(this.view);
+    listener(this.currentView);
     return () => this.listeners.delete(listener);
   }
-  private snapshot(): Snapshot {
+  private position(): ReadingPosition {
     return {
       current: this.route,
       props: cloneState(this.props),
-      state: cloneState(this.values),
-      seed: this.seed,
+      reference: this.browsing.active,
       continuations: Object.fromEntries(
         [...this.frames.entries()]
           .map(([key, frame]) => [key, serializeContinuation(frame)] as const)
           .filter((entry): entry is readonly [string, ContinuationSnapshot] => entry[1] !== undefined),
       ),
+    };
+  }
+  private snapshot(): Snapshot {
+    return {
+      ...this.position(),
+      state: cloneState(this.values),
+      seed: this.seed,
+      back: [...this.browsing.back],
+      forward: [...this.browsing.forward],
     };
   }
   private trace(type: TraceEvent['type']): void {
@@ -221,16 +285,25 @@ export class Story {
   private checkpoint(snapshot = this.snapshot()): RuntimeCheckpoint {
     return createCheckpoint(snapshot, this.past, this.future, this.registry, this.started);
   }
-  private rollback(checkpoint: RuntimeCheckpoint, traceRestore = false): void {
+  private restorePosition(position: ReadingPosition): void {
     this.resetFrames();
-    this.route = checkpoint.snapshot.current;
-    this.props = cloneState(checkpoint.snapshot.props);
-    this.values = cloneState(checkpoint.snapshot.state);
-    this.seed = checkpoint.snapshot.seed;
+    this.route = position.current;
+    this.props = cloneState(position.props);
+    this.restoredContinuations = new Map(Object.entries(cloneState(position.continuations)));
+  }
+  private restoreTimeline(snapshot: Snapshot): void {
+    this.restorePosition(snapshot);
+    this.browsing.restore(snapshot);
+    this.values = cloneState(snapshot.state);
+    this.seed = snapshot.seed;
+  }
+  private rollback(checkpoint: RuntimeCheckpoint, traceRestore = false): void {
+    this.pendingRoute = undefined;
+    this.pendingRestore = undefined;
+    this.restoreTimeline(checkpoint.snapshot);
     this.past = checkpoint.past;
     this.future = checkpoint.future;
     this.registry = checkpoint.registry;
-    this.restoredContinuations = new Map(Object.entries(cloneState(checkpoint.snapshot.continuations)));
     this.started = checkpoint.started;
     if (checkpoint.started) {
       this.skipEnter = true;
@@ -280,6 +353,7 @@ export class Story {
     return frame;
   }
   private renderFrame(frame: Frame): View[] {
+    if (this.pendingRoute || this.pendingRestore) return [];
     invariant(this.renderDepth < maxFragmentDepth, 'FRAGMENT_DEPTH', 'Maximum fragment recursion exceeded.');
     this.renderDepth++;
     try {
@@ -289,7 +363,7 @@ export class Story {
         context,
         frame.fragment.render(context, deepReadonly(frame.props)),
         `${frame.key}/flow`,
-        this.options.flow?.projection,
+        this.renderDepth === 1 ? this.policy(frame.fragment).flow.projection : undefined,
       ).view;
     } finally {
       this.renderDepth--;
@@ -300,6 +374,7 @@ export class Story {
     key: string,
     resume: ResumeCondition,
     accept?: (value: Json | undefined, ctx: FragmentContext) => void,
+    reading?: 'boundary' | 'end',
   ): boolean {
     safeKey(key);
     assertJson(resume);
@@ -309,7 +384,13 @@ export class Story {
         'SUSPEND_TIMER',
         'Timer duration must be a finite non-negative number.',
       );
-    if (frame.passed.has(key) || this.options.flow?.projection === 'all') return false;
+    invariant(!this.settingUp, 'SETUP_SUSPEND', 'Setup passages cannot suspend.');
+    if (reading && !accept && resume.type === 'manual') {
+      // A keyed list may reorder after completion. Its former last item was already seen.
+      if (reading === 'end') frame.passed.add(key);
+      if (this.policy(frame.fragment).flow.reading === 'continuous') return false;
+    }
+    if (frame.passed.has(key)) return false;
     if (!this.activeFlow) {
       const timer =
         resume.type === 'timer'
@@ -329,7 +410,7 @@ export class Story {
         resume: cloneState(resume),
         ...timer,
       };
-      this.activeFlow = { descriptor, frame, accept };
+      this.activeFlow = { descriptor, reading: reading === 'boundary', frame, accept };
     }
     return true;
   }
@@ -369,6 +450,11 @@ export class Story {
 
   /** Generate a random number within the specified range, then advance the seed. */
   #random(min: number, max: number): number {
+    invariant(
+      !this.browsing.active || !this.rendering,
+      'REFERENCE_EFFECT',
+      'Reference entry cannot consume story randomness.',
+    );
     this.seed = (Math.imul(1664525, this.seed) + 1013904223) >>> 0;
     return min + Math.floor((this.seed / 4294967296) * (max - min + 1));
   }
@@ -407,19 +493,103 @@ export class Story {
     return this.resumeActive(value);
   }
 
+  /** A stable internal link. Only declared properties may be exposed in a URL. */
+  href(target: string, props: FragmentProps = {}): string {
+    const id = this.resolve(target).id;
+    invariant(
+      this.passageRegistry.has(id),
+      'PASSAGE_MISSING',
+      'Register the linked passage before creating a reference: ' + id,
+    );
+    const allowed = this.options.navigation?.referenceProps;
+    return referenceURL(id, props, allowed && Object.hasOwn(allowed, id) ? allowed[id] : []);
+  }
+
+  get referenceDepth(): number {
+    return this.browsing.back.length;
+  }
+  get referenceHref(): string | undefined {
+    return this.browsing.active ? this.href(this.route, this.props) : undefined;
+  }
+  /** A relative URL on the browsing trail. The story itself has an empty hash. */
+  referenceHrefAt(offset: number): string | undefined {
+    if (!Number.isSafeInteger(offset)) return;
+    if (!offset) return this.referenceHref ?? '';
+    const position = (offset < 0 ? this.browsing.back : this.browsing.forward).at(-Math.abs(offset));
+    if (!position) return;
+    return position.reference ? this.href(position.current, position.props) : '';
+  }
+  get canBack(): boolean {
+    return this.browsing.back.length > 0;
+  }
+  get canForward(): boolean {
+    return this.browsing.forward.length > 0;
+  }
+  reference(target: string, props: FragmentProps = {}): void {
+    const id = this.resolve(target).id;
+    this.href(id, props);
+    this.browse('push', {
+      current: id,
+      props: cloneState(props as State),
+      continuations: {},
+      reference: true,
+    });
+  }
+  back(): boolean {
+    if (!this.canBack) return false;
+    this.browse('back');
+    return true;
+  }
+  forward(): boolean {
+    if (!this.canForward) return false;
+    this.browse('forward');
+    return true;
+  }
+  private browse(direction: 'push' | 'back' | 'forward', next?: ReadingPosition): void {
+    invariant(
+      !this.rendering && !this.transactionDepth && !this.settingUp,
+      'REFERENCE_PHASE',
+      'References must be opened outside a render or action.',
+    );
+    this.start();
+    const rollback = this.checkpoint();
+    try {
+      const { current, props, reference, continuations } = rollback.snapshot;
+      const location = this.browsing.move({ current, props, reference, continuations }, direction, next);
+      this.restorePosition(location);
+      this.skipEnter = direction !== 'push';
+      this.refresh(direction);
+    } catch (error) {
+      this.rollback(rollback);
+      throw error;
+    }
+  }
+
   navigate(target: string | AnyFragment, props: FragmentProps = {}): void {
     const fragment = this.resolve(target);
-    if (!this.passageRegistry.has(fragment.id)) this.register(fragment);
-    else
-      invariant(
-        this.passageRegistry.get(fragment.id) === fragment,
-        'DUPLICATE_ID',
-        `Navigation target id collides: ${fragment.id}`,
-      );
-    assertJson(props);
-    this.transact('navigate', () => {
-      this.pendingRoute = { id: fragment.id, props: cloneState(props as Record<string, Json>) };
-    });
+    this.transact('navigate', () => this.queueRoute(fragment, props));
+  }
+
+  private queueRoute(fragment: AnyFragment, props: FragmentProps): void {
+    invariant(
+      props && typeof props === 'object' && !Array.isArray(props),
+      'E_PROPS',
+      'Passage props must be an object.',
+    );
+    const destination = { id: fragment.id, props: cloneState(props as State) };
+    this.register(fragment);
+    this.pendingRoute = destination;
+  }
+
+  private followRoute(): boolean {
+    const next = this.pendingRoute;
+    if (!next) return false;
+    this.pendingRoute = undefined;
+    this.browsing.clear();
+    this.route = next.id;
+    this.props = next.props;
+    this.resetFrames();
+    return true;
   }
 
   #performNavigation(
@@ -431,12 +601,8 @@ export class Story {
     invariant(!this.settingUp, 'SETUP_NAVIGATION', 'Setup passages cannot navigate.');
     const fragment = this.resolve(target, frame);
     if (this.rendering && phase === 'enter') {
-      if (!this.passageRegistry.has(fragment.id)) this.register(fragment);
-      this.pendingRoute = {
-        id: fragment.id,
-        props: cloneState(props as Record<string, Json>),
-      };
-      this.newFrames = true;
+      invariant(!this.browsing.active, 'REFERENCE_EFFECT', 'Reference entry cannot redirect the story.');
+      this.queueRoute(fragment, props);
       return;
     }
     this.navigate(fragment, props as FragmentProps);
@@ -450,45 +616,57 @@ export class Story {
 
   #publish(name: string, value: unknown): void {
     safeKey(name);
+    invariant(
+      !this.browsing.active || this.settingUp,
+      'REFERENCE_EFFECT',
+      'A reference cannot publish story bindings.',
+    );
     this.registry.set(name, value);
   }
 
   private transact(type: 'action' | 'navigate' | 'resume', action: () => void): void {
-    invariant(!this.rendering, 'RENDER_EFFECT', 'Navigation and mutations cannot occur while rendering.');
+    invariant(
+      !this.rendering && !this.settingUp,
+      'RENDER_EFFECT',
+      'Navigation and mutations cannot occur while rendering.',
+    );
     if (this.transactionDepth) {
       action();
       return;
     }
+    this.start();
     // Copy-on-transaction isolates changes; failure restores state, RNG, and both histories.
     const before = this.snapshot();
     const rollback = this.checkpoint(before);
+    const { checkpoints } = this.policy(this.resolve(this.route));
+    const readingReference = type === 'resume' && before.reference && this.activeFlow?.reading;
     this.values = cloneState(this.values);
     this.steps = 0;
     this.transactionDepth++;
     try {
       action();
       assertJson(this.values);
-      if (this.pendingRoute) {
-        const next = this.pendingRoute;
-        this.pendingRoute = undefined;
-        this.route = next.id;
-        this.props = next.props;
-        this.resetFrames();
-      }
       this.transactionDepth--;
-      this.past.push(before);
-      if (this.past.length > (this.options.historyLimit ?? 100)) this.past.shift();
-      this.future = [];
-      this.refresh();
+      if (this.flushRestore()) return;
+      const decision = this.followRoute();
+      // A resume or action may reach an authored redirect during evaluation.
+      // Classify the entire transaction only once the destination has settled.
+      this.refresh(decision ? 'replace' : undefined, (navigated) => {
+        const kind = navigated || type === 'navigate' ? 'decision' : type;
+        if (checkpoints.includes(kind)) {
+          this.past.push(before);
+          if (this.past.length > (this.options.history?.limit ?? 100)) this.past.shift();
+        } else if (readingReference && kind === 'resume') return;
+        this.future = [];
+      });
       this.trace(type);
     } catch (error) {
       this.transactionDepth = 0;
-      this.pendingRoute = undefined;
       this.rollback(rollback, true);
       throw error;
     }
   }
-  private refresh(): void {
+  private refresh(referenceChange?: ReferenceChange, commit?: (navigated: boolean) => void): void {
     if (this.rendering) return;
     const oldRegistry = new Map(this.registry);
     this.rendering = true;
@@ -506,12 +684,9 @@ export class Story {
         this.visited.clear();
         const root = this.frame(this.resolve(this.route), this.props, 'root');
         this.currentView = this.renderFrame(root);
-        if (this.pendingRoute) {
-          const next = this.pendingRoute;
-          this.pendingRoute = undefined;
-          this.route = next.id;
-          this.props = next.props;
-          this.resetFrames();
+        if (this.pendingRestore) break;
+        if (this.followRoute()) {
+          referenceChange = 'replace';
           this.newFrames = true;
         }
         invariant(++iteration <= 16, 'MOUNT_LOOP', 'Fragment initialization did not settle.');
@@ -523,15 +698,23 @@ export class Story {
         }
       this.restoredContinuations.clear();
       assertJson(this.values);
-      this.trace('render');
     } catch (error) {
       this.registry = oldRegistry;
+      if (this.browsing.active && error instanceof GnehError && error.code === 'READ_ONLY')
+        throw new GnehError(
+          'REFERENCE_EFFECT',
+          'Reference entry cannot change story state. Use a decision or a reader action.',
+          error.span,
+        );
       throw error;
     } finally {
       this.rendering = false;
       this.skipEnter = false;
     }
-    for (const listener of this.listeners) listener(this.currentView);
+    if (this.flushRestore()) return;
+    commit?.(referenceChange === 'replace');
+    this.trace('render');
+    for (const listener of this.listeners) listener(this.currentView, referenceChange);
   }
   private resetFrames(): void {
     for (const frame of this.frames.values()) disposeFrame(frame);
@@ -580,35 +763,54 @@ export class Story {
   }
   private restoreSnapshot(snapshot: Snapshot): void {
     validateSnapshot(snapshot, (id) => this.resolve(id));
-    this.route = snapshot.current;
-    this.props = cloneState(snapshot.props);
-    this.values = cloneState(snapshot.state);
-    this.seed = snapshot.seed;
-    this.resetFrames();
-    this.restoredContinuations = new Map(Object.entries(cloneState(snapshot.continuations)));
+    this.restoreTimeline(snapshot);
     // Restoration recreates view-local frames, but must not replay semantic entry
     // effects that are already represented by the restored persistent state.
     this.skipEnter = true;
-    this.refresh();
+    this.refresh('replace');
     this.trace('restore');
   }
-  undo(): boolean {
-    const previous = this.past.pop();
-    if (!previous) return false;
-    this.future.push(this.snapshot());
-    if (this.future.length > (this.options.historyLimit ?? 100)) this.future.shift();
-    this.restoreSnapshot(previous);
+  // Host operations such as (link-undo:) and (load-game:) can be invoked
+  // inside an action or entry effect. Finish that walk before replacing its
+  // frames. The restore itself owns the history stacks and the notification.
+  private deferRestore(operation: () => void): boolean {
+    invariant(!this.settingUp && !this.skipEnter, 'RESTORE_PHASE', 'Cannot restore while rebuilding a story.');
+    if (!this.rendering && !this.transactionDepth) return false;
+    this.pendingRestore = operation;
     return true;
+  }
+  private flushRestore(): boolean {
+    const restore = this.pendingRestore;
+    if (!restore) return false;
+    this.pendingRestore = undefined;
+    this.pendingRoute = undefined;
+    restore();
+    return true;
+  }
+  private traverse(from: Snapshot[], to: Snapshot[]): boolean {
+    // An unavailable host undo/redo must not checkpoint its own button click.
+    if (!from.length && !this.transactionDepth) return false;
+    if (this.deferRestore(() => this.traverse(from, to))) return from.length > 0;
+    const rollback = this.checkpoint();
+    try {
+      const target = from.pop()!;
+      to.push(rollback.snapshot);
+      if (to.length > (this.options.history?.limit ?? 100)) to.shift();
+      this.restoreSnapshot(target);
+      return true;
+    } catch (error) {
+      this.rollback(rollback);
+      throw error;
+    }
+  }
+  undo(): boolean {
+    return this.traverse(this.past, this.future);
   }
   redo(): boolean {
-    const next = this.future.pop();
-    if (!next) return false;
-    this.past.push(this.snapshot());
-    if (this.past.length > (this.options.historyLimit ?? 100)) this.past.shift();
-    this.restoreSnapshot(next);
-    return true;
+    return this.traverse(this.future, this.past);
   }
   save(): string {
+    if (!this.settingUp) this.start();
     const data: SaveData = {
       abi: ABI_VERSION,
       story: this.identity,
@@ -619,24 +821,23 @@ export class Story {
     return JSON.stringify(data);
   }
   load(source: string): void {
+    if (this.deferRestore(() => this.load(source))) return;
     const data = readSave(source, this.identity, (id) => this.resolve(id));
+    for (const snapshot of [...data.past, data.present, ...data.future])
+      for (const position of [snapshot, ...snapshot.back, ...snapshot.forward])
+        if (position.reference) this.href(position.current, position.props);
     const rollback = this.checkpoint();
     let previousSetupFrames: Map<string, Frame> | undefined;
     try {
-      this.past = boundedHistory(data.past, this.options.historyLimit);
-      this.future = boundedHistory(data.future, this.options.historyLimit);
-      this.route = data.present.current;
-      this.props = cloneState(data.present.props);
-      this.values = cloneState(data.present.state);
-      this.seed = data.present.seed;
-      this.resetFrames();
-      this.restoredContinuations = new Map(Object.entries(cloneState(data.present.continuations)));
+      this.past = boundedHistory(data.past, this.options.history?.limit);
+      this.future = boundedHistory(data.future, this.options.history?.limit);
+      this.restoreTimeline(data.present);
+      this.started = true;
       this.registry.clear();
       previousSetupFrames = this.runSetup();
       this.skipEnter = true;
-      this.refresh();
+      this.refresh('replace');
       this.trace('restore');
-      this.started = true;
       this.commitSetupFrames(previousSetupFrames);
     } catch (error) {
       this.rollbackSetupFrames(previousSetupFrames);
@@ -645,9 +846,12 @@ export class Story {
     }
   }
   reset(): void {
+    if (this.deferRestore(() => this.reset())) return;
     const rollback = this.checkpoint();
     let previousSetupFrames: Map<string, Frame> | undefined;
     try {
+      this.started = true;
+      this.browsing.clear();
       this.route = this.initialRoute;
       this.props = {};
       this.values = cloneState(this.initialState);
@@ -658,8 +862,7 @@ export class Story {
       this.resetFrames();
       this.restoredContinuations.clear();
       previousSetupFrames = this.runSetup();
-      this.refresh();
-      this.started = true;
+      this.refresh('replace');
       this.commitSetupFrames(previousSetupFrames);
     } catch (error) {
       this.rollbackSetupFrames(previousSetupFrames);

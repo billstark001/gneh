@@ -118,7 +118,7 @@ test('load and reset start a lazy story without replaying setup on first view', 
 });
 
 test('undo and redo preserve the history limit for loaded branch histories', () => {
-  const makeInstance = () => story('Ready', 'inkdown', { state: { count: 0 }, historyLimit: 2 });
+  const makeInstance = () => story('Ready', 'inkdown', { state: { count: 0 }, history: { limit: 2 } });
   const source = makeInstance();
   const data = JSON.parse(source.save());
   const snapshot = data.present;
