@@ -118,14 +118,14 @@ function readInkdownDirectiveWith(
   };
   const registered = registry.lower(token.name, { source, index, base, parser, inline, node: token });
   if (registered) return registered;
-  let cursor = token.argsStart;
-  const args = argumentsAt(source, cursor, parser, base);
-  cursor = spaces(source, args.end);
+  const args = argumentsAt(source, source[token.argsStart] === '(' ? token.argsStart : token.headEnd, parser, base);
+  // Only consume the lookahead whitespace if it belongs to an attached body.
+  const possibleBody = spaces(source, args.end);
+  const hasBody = /^\{(?!\{)|^\{\{\{/.test(source.slice(possibleBody));
+  let cursor = args.end;
   let children: StoryNode[] = [];
-  let hasBody = false;
-  if (source[cursor] === '{') {
-    hasBody = true;
-    const body = balancedMarkup(source, cursor);
+  if (hasBody) {
+    const body = balancedMarkup(source, possibleBody);
     children = parser.children(body.content, base + body.start, inline);
     cursor = body.end;
   }
@@ -142,7 +142,7 @@ function readInkdownDirectiveWith(
       },
     ],
     end: cursor,
-    block: hasBody,
+    block: hasBody || (!inline && /^[ \t]*(?:\r?\n|$)/.test(source.slice(cursor))),
   };
 }
 

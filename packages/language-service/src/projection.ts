@@ -1,6 +1,5 @@
-import { printBinding, printExpression } from '@gneh/compiler';
+import { typedEffects, typedParameter, typedExpression } from './typed-expressions.js';
 import type { EffectNode, Expression, PassageIR, Span, State, StoryNode, ValueCallableBodyIR } from '@gneh/core';
-import type { BindingPattern, ExpressionNode } from '@gneh/expression';
 
 /** A generated range paired with the authoring-language range that produced it. */
 export interface ProjectionMapping {
@@ -30,48 +29,6 @@ export function inferType(value: unknown): string {
   return ['number', 'boolean', 'string'].includes(typeof value) ? typeof value : 'unknown';
 }
 
-/** Render portable IR as type-checkable TypeScript, never as executable story code. */
-function typedIdentifier(name: string): string {
-  if (name.startsWith('$')) return `state[${JSON.stringify(name.slice(1))}]`;
-  return name;
-}
-
-function typedExpression(expression: ExpressionNode): string {
-  return printExpression(expression, typedIdentifier);
-}
-
-function typedParameter(pattern: BindingPattern): string {
-  if (pattern.type === 'Identifier') return `${typedIdentifier(pattern.name)}:any`;
-  if (pattern.type === 'AssignmentPattern')
-    return `${printBinding(pattern.left, typedIdentifier)}:any=${typedExpression(pattern.right)}`;
-  if (pattern.type === 'RestElement') return `...${printBinding(pattern.argument, typedIdentifier)}:any[]`;
-  return `${printBinding(pattern, typedIdentifier)}:any`;
-}
-
-function typedEffects(effects: EffectNode[], effectName: (name: string) => string = (name) => name): string {
-  const print = typedExpression;
-  return effects
-    .map((effect) => {
-      switch (effect.type) {
-        case 'bind':
-          return `let ${printBinding(effect.binding, typedIdentifier)}=${print(effect.value)};`;
-        case 'expression':
-          return `${print(effect.expression)};`;
-        case 'if':
-          return `if(${print(effect.test)}){${typedEffects(effect.yes, effectName)}}else{${typedEffects(effect.no, effectName)}}`;
-        case 'each':
-          return `for(const ${printBinding(effect.binding, typedIdentifier)} of ${print(effect.items)}){${typedEffects(effect.body, effectName)}}`;
-        case 'call':
-          return effect.call.callee.type === 'binding'
-            ? `${effectName(effect.call.callee.name)}(${effect.call.args.map((argument) => print(argument.ast)).join(',')});`
-            : `${effect.call.args.map((argument) => `void(${print(argument.ast)});`).join('')}`;
-        case 'assign-callable':
-          return `void(${print(effect.target)});`;
-      }
-    })
-    .join('\n');
-}
-
 /**
  * Project passage expressions into one TypeScript file per source document.
  * The projection deliberately stubs imported runtime values as `any`: module checking
@@ -83,7 +40,7 @@ export function createVirtualFile(
   stateTypes?: string,
   bindings: readonly string[] = [],
 ): VirtualFile {
-  let code = `export {};\ntype State = ${stateTypes ?? inferType(state)};\ndeclare let state: State;\ndeclare let value: unknown;\ndeclare function display(value: string|number|boolean|null|undefined): void;\ndeclare function contains(container: unknown, value: unknown): boolean;\ndeclare function random(min:number,max:number):number;\ndeclare function either<T>(...values:T[]):T;\ndeclare function array<T>(...values:T[]):T[];\ndeclare function datamap(...values:unknown[]):Record<string,unknown>;\ndeclare function navigate(id:string,props?:object):void;\ndeclare function host(operation:string,...args:unknown[]):unknown;\ndeclare function __missing_effect(...args:any[]):void;\n`;
+  let code = `export {};\ntype State = ${stateTypes ?? inferType(state)};\ndeclare let state: State;\ndeclare let value: unknown;\ndeclare function display(value: string|number|boolean|null|undefined): void;\ndeclare function contains(container: unknown, value: unknown): boolean;\ndeclare function random(min:number,max:number):number;\ndeclare function either<T>(...values:T[]):T;\ndeclare function array<T>(...values:T[]):T[];\ndeclare function datamap(...values:unknown[]):Record<string,unknown>;\ndeclare function navigate(id:string,props?:object):void;\ndeclare function host(operation:string,...args:unknown[]):unknown;\ndeclare function gnehCallValue(callee:unknown,...args:unknown[]):any;\ndeclare function gnehRegistry(name:string):any;\ndeclare function __missing_effect(...args:any[]):void;\n`;
   for (const name of bindings) code += `declare const ${name}:any;\n`;
   const mappings: ProjectionMapping[] = [];
   const emit = (text: string, source?: Span) => {
@@ -107,6 +64,9 @@ export function createVirtualFile(
   const emitNodes = (nodes: StoryNode[]) => {
     for (const node of nodes) {
       switch (node.type) {
+        case 'decision-gate':
+        case 'join':
+          break;
         case 'suspend':
           if (node.resume.type === 'timer') {
             emit('void(');
@@ -151,13 +111,16 @@ export function createVirtualFile(
           emit('}\n');
           break;
         case 'include':
-        case 'choice':
+        case 'navigation':
           if (node.props) {
             emit('void(');
             emitExpression(node.props);
             emit(');\n');
           }
-          if (node.type === 'choice') emitNodes(node.children);
+          if (node.type === 'navigation') {
+            if (node.action) emitEffectCall(node.action);
+            emitNodes(node.children);
+          }
           break;
         case 'extension':
           for (const expression of Object.values(node.bindings)) {
@@ -202,6 +165,9 @@ export function createVirtualFile(
           emitNodes(node.label);
           break;
         case 'effect':
+          for (const effect of node.effects)
+            if (effect.type === 'assign-callable' || effect.type === 'publish-callable')
+              emitNodes([{ type: 'callable', callable: effect.callable, span: effect.callable.span }]);
           emit(typedEffects(node.effects, (name) => effectNames.get(name) ?? '__missing_effect') + '\n', node.span);
           break;
         case 'call': {

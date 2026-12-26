@@ -16,8 +16,15 @@ describe('@gneh/syntax', () => {
   test('splits wiki links under the selected dialect policy', () => {
     expect(splitWikiLink('Continue|Route->East', 'source-order')).toEqual({
       label: 'Continue',
+      labelAt: 0,
       target: 'Route->East',
+      targetAt: 9,
     });
-    expect(splitWikiLink('A->B<-Continue', 'rightmost-arrow')).toEqual({ label: 'Continue', target: 'A->B' });
+    expect(splitWikiLink('A->B<-Continue', 'rightmost-arrow')).toEqual({
+      label: 'Continue',
+      labelAt: 6,
+      target: 'A->B',
+      targetAt: 0,
+    });
   });
 });

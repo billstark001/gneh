@@ -1,5 +1,6 @@
 import type { Span, StoryNode } from '@gneh/core';
 import {
+  backtickEnd,
   balanced,
   literalNodes,
   readList,
@@ -69,7 +70,8 @@ function inline(source: string, index: number, base: number, parser: MarkupParse
   const character = source[index];
   if (character === '\n' || character === '\r') {
     const width = character === '\r' && source[index + 1] === '\n' ? 2 : 1;
-    if (source[index + width] === '\\') return { nodes: [], end: index + width + 1 };
+    if (source[index + width] === '\\' && !/^~[+>]/.test(source.slice(index + width + 1)))
+      return { nodes: [], end: index + width + 1 };
     return {
       nodes: [
         {
@@ -213,6 +215,7 @@ function readAligner(
 
 export const karloweMarkup: MarkupDialect = {
   inline,
+  skipLinkLiteral: backtickEnd,
   inlineMarks: [
     ['**', 'strong'],
     ["''", 'bold'],

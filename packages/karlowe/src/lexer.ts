@@ -1,4 +1,6 @@
 import { GnehError } from '@gneh/core';
+import { scanWikiLink } from '@gneh/syntax';
+import { karloweMarkup } from './markup.js';
 
 const maxKarloweCSTDepth = 100;
 
@@ -131,13 +133,9 @@ function hookPrefix(source: string, index: number) {
 }
 
 function scanLink(source: string, index: number): number {
-  let i = index + 2;
-  while (i < source.length) {
-    if (source[i] === '\\') i += 2;
-    else if (source.startsWith(']]', i)) return i + 2;
-    else i++;
-  }
-  throw new GnehError('LINK_CLOSE', 'Unclosed [[link]].');
+  const { end } = scanWikiLink(source, index + 2, karloweMarkup);
+  if (end === source.length) throw new GnehError('LINK_CLOSE', 'Unclosed [[link]].');
+  return end + 2;
 }
 
 function scanHookBody(source: string, open: number): number {

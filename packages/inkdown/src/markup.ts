@@ -1,5 +1,13 @@
 import type { Metadata, StoryNode } from '@gneh/core';
-import { balanced, readList, type LineEnd, type MarkupDialect, type MarkupParser, type ReadResult } from '@gneh/syntax';
+import {
+  backtickEnd,
+  balanced,
+  readList,
+  type LineEnd,
+  type MarkupDialect,
+  type MarkupParser,
+  type ReadResult,
+} from '@gneh/syntax';
 import { hardBreak, inlineExpression } from './interpolation.js';
 
 function inline(source: string, index: number, base: number, parser: MarkupParser): ReadResult | undefined {
@@ -99,7 +107,7 @@ function inline(source: string, index: number, base: number, parser: MarkupParse
           type: 'content',
           kind: image ? 'image' : 'link',
           attrs: image ? { src: url, alt: label.content } : { href: url },
-          children: image ? [] : parser.inline(label.content, base + label.start),
+          children: image ? [] : parser.linkLabel(label.content, base + label.start),
           span: parser.span(base + index, base + destination.end),
         },
       ],
@@ -271,6 +279,7 @@ function block(
 
 export const inkdownMarkup: MarkupDialect = {
   inline,
+  skipLinkLiteral: backtickEnd,
   inlineMarks: [
     ['**', 'strong'],
     ['__', 'strong'],

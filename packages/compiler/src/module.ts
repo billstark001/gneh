@@ -9,7 +9,7 @@ import {
   type ValueCallableBodyIR,
 } from '@gneh/core';
 import { offsetToPosition } from '@gneh/source';
-import { effectBindings, namespacePassage } from './namespace.js';
+import { namespacePassage } from './namespace.js';
 
 const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
@@ -31,13 +31,8 @@ export interface ModuleOutput {
   map: Record<string, unknown>;
 }
 
-function runtimePassage(
-  input: PassageIR,
-  id: string,
-  passageIds: ReadonlyMap<string, string>,
-  inheritedNames: ReadonlySet<string>,
-): string {
-  const passage = namespacePassage(input, passageIds, inheritedNames);
+function runtimePassage(input: PassageIR, id: string, passageIds: ReadonlyMap<string, string>): string {
+  const passage = namespacePassage(input, passageIds);
   const sourceOwners = new WeakSet<object>();
   const spanOwners = new WeakSet<object>();
   const markExpression = (expression: object) => {
@@ -88,7 +83,8 @@ function runtimePassage(
         markNodes(node.children);
       } else if (node.type === 'include') {
         if (node.props) markExpression(node.props);
-      } else if (node.type === 'choice') {
+      } else if (node.type === 'navigation') {
+        if (node.action) markCall(node.action);
         if (node.props) markExpression(node.props);
         markNodes(node.children);
       } else if (node.type === 'call') {
@@ -119,6 +115,7 @@ function runtimePassage(
   for (const expression of Object.values(passage.constants)) markExpression(expression);
   const { name: _name, dialect: _dialect, source: _source, span: _span, ...runtime } = passage;
   return JSON.stringify({ ...runtime, id }, function (key, value) {
+    if (key === 'targetSpan' && spanOwners.has(this)) return undefined;
     if (key === 'source' && sourceOwners.has(this)) return undefined;
     if (key === 'span' && spanOwners.has(this) && value && typeof value === 'object') return { start: value.start };
     return value;
@@ -147,11 +144,6 @@ export function generateModule(
       ) === index,
   );
   const importNames = imports.map((value) => value.local);
-  const moduleNames = new Set(importNames);
-  for (const node of module.primary?.body ?? []) {
-    if (node.type === 'callable' && node.callable.name) moduleNames.add(node.callable.name);
-    else if (node.type === 'effect') effectBindings(node.effects).forEach((name) => moduleNames.add(name));
-  }
   if (
     importNames.some((x) => ['passages', '__gneh', '__bindings', '__primary'].includes(x) || /^__(?:ir|p)\d+$/.test(x))
   )
@@ -192,15 +184,14 @@ export function generateModule(
     exportedNames.add(item.exported);
   }
   for (const local of new Set(exported.map((item) => item.local))) code.push(`let ${local};`);
-  if (module.primary)
-    code.push(`const __primaryIR = ${runtimePassage(module.primary, 'primary', passageIds, new Set(importNames))};`);
+  if (module.primary) code.push(`const __primaryIR = ${runtimePassage(module.primary, 'primary', passageIds)};`);
   const cells = [...new Set(exported.map((item) => item.local))]
     .map((name) => `${JSON.stringify(name)}:{get:()=>${name},set:next=>${name}=next}`)
     .join(',');
   code.push(`const __primary = __init(${module.primary ? '__primaryIR' : 'undefined'}, __bindings, {${cells}});`);
   for (let i = 0; i < passages.length; i++) {
     const p = passages[i];
-    code.push(`const __ir${i} = ${runtimePassage(p, passageIds.get(p.id)!, passageIds, moduleNames)};`);
+    code.push(`const __ir${i} = ${runtimePassage(p, passageIds.get(p.id)!, passageIds)};`);
     mapping.push({ line: code.join('\n').split('\n').length, span: p.span });
     code.push(`const __p${i} = __gneh(__ir${i}, {bindings:${bindings}});`);
   }

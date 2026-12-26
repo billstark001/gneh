@@ -62,7 +62,7 @@ export function all(nodes) {
 
 export function click(instance, label) {
   const node = all(instance.view).find(
-    (n) => ['button', 'choice'].includes(n.kind) && (n.text ?? text(n.children ?? [])) === label,
+    (n) => ['button', 'choice', 'reference'].includes(n.kind) && (n.text ?? text(n.children ?? [])) === label,
   );
   assert.ok(node, `Missing interactive node: ${label}`);
   node.activate();

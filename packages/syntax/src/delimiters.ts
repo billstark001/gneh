@@ -8,6 +8,15 @@ export interface Balanced {
 
 export type DelimiterSkipper = (source: string, index: number) => number | undefined;
 
+/** Skip a closed run-delimited verbatim span, leaving unmatched ticks as prose. */
+export function backtickEnd(source: string, index: number): number | undefined {
+  if (source[index] !== '`') return;
+  let length = 1;
+  while (source[index + length] === '`') length++;
+  const end = source.indexOf('`'.repeat(length), index + length);
+  return end < 0 ? undefined : end + length;
+}
+
 export interface BalancedOptions {
   mode?: 'js' | 'markup';
   /** Treat possessive apostrophes as operators instead of string openers. */

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Command, CommanderError, Option } from 'commander';
-import { ABI_VERSION } from '@gneh/core';
+import { ABI_VERSION, GnehError } from '@gneh/core';
 import { assertValid, generateModule, graph, parseSource, toInkdown } from '@gneh/compiler';
 import { inkdown } from '@gneh/inkdown';
 import { karlowe } from '@gneh/karlowe';
@@ -103,7 +103,7 @@ export function createProgram(): Command {
               edges
                 .map(
                   (edge) =>
-                    `  ${JSON.stringify(edge.from)} -> ${JSON.stringify(edge.to)} [label=${JSON.stringify(edge.kind)}];`,
+                    `  ${JSON.stringify(edge.from)} -> ${JSON.stringify(edge.to)} [label=${JSON.stringify(edge.kind === 'navigation' ? edge.intent : edge.kind)}];`,
                 )
                 .join('\n') +
               '\n}',
@@ -161,16 +161,35 @@ export function createProgram(): Command {
     const project = loadProject(input);
     const output = path.resolve(options.output ?? path.join(project.root, 'migrated.inkdown'));
     const report = output + '.report.json';
+    const supported = [];
+    const migrated = [];
+    const { diagnostics, passages } = project.result;
+    for (const passage of passages) {
+      const { id, dialect, span } = passage;
+      if (
+        diagnostics.some(
+          (d) =>
+            d.severity === 'error' &&
+            d.span.file === span.file &&
+            d.span.start >= span.start &&
+            d.span.start < span.end,
+        )
+      )
+        continue;
+      try {
+        migrated.push(toInkdown([passage]));
+        supported.push({ id, dialect, status: 'portable' });
+      } catch (error) {
+        if (!(error instanceof GnehError)) throw error;
+        diagnostics.push({ code: error.code, severity: 'error', message: error.message, span: error.span ?? span });
+      }
+    }
     writeFile(
       report,
       JSON.stringify(
         {
-          supported: project.result.passages.map((passage) => ({
-            id: passage.id,
-            dialect: passage.dialect,
-            status: 'portable',
-          })),
-          diagnostics: project.result.diagnostics,
+          supported,
+          diagnostics,
           semanticProfile: 'gneh-0.1',
           note: 'Not a full Harlowe/SugarCube compatibility claim. Unsupported passages are not silently rewritten.',
         },
@@ -179,7 +198,7 @@ export function createProgram(): Command {
       ),
     );
     assertValid(project.result);
-    writeFile(output, toInkdown(project.result.passages));
+    writeFile(output, migrated.join('\n'));
     console.log(`Wrote ${output} and ${report}`);
   });
 

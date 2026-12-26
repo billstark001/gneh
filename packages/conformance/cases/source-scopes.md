@@ -14,7 +14,7 @@ These executable cases cover the scope and lifetime rules accepted by [`0002-sou
 ```
 
 ```text
-inner/ outer
+inner / outer
 ```
 
 --------

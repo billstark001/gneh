@@ -1,7 +1,7 @@
 import { invariant } from './errors.js';
 import { evaluateExpression } from './expression-runtime.js';
 import { safeKey } from './json.js';
-import { lexicalScope } from './scope.js';
+import { bindingOwner, lexicalScope } from './scope.js';
 import type { BindingPattern } from 'pure-expr/expr';
 import type { CallableCallIR, CallableIR, EffectNode } from './ir.js';
 import type { EvaluationContext, Scope } from './view.js';
@@ -175,6 +175,12 @@ export function executeEffects(
         break;
       }
       case 'assign-callable': {
+        if (effect.target.type === 'Identifier' && effect.target.name.startsWith('_')) {
+          const name = effect.target.name;
+          const owner = bindingOwner(scope, name) ?? scope;
+          owner[name] = runtime.callableValue(effect.callable, scope);
+          break;
+        }
         const child = lexicalScope(scope, { gnehCallableValue: runtime.callableValue(effect.callable, scope) });
         evaluateExpression(
           {

@@ -129,7 +129,7 @@ setups={{ $setups }} count={{ $count }} @Marker() [[Add => add]]
 ```
 
 ```text
-setups=2 count=0 setupAdd
+setups=2 count=0 setup Add
 ```
 
 --------

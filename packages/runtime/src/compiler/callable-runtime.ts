@@ -79,7 +79,10 @@ function indexCallables(ir: PassageIR): Map<string, CallableIR> {
         collectNodes(node.no, depth + 1);
       } else if ('children' in node) collectNodes(node.children, depth + 1);
       if (node.type === 'effect') collectEffects(node.effects, depth + 1);
-      if ((node.type === 'button' || node.type === 'control') && node.action.callee.type === 'inline')
+      if (
+        (node.type === 'button' || node.type === 'control' || node.type === 'navigation') &&
+        node.action?.callee.type === 'inline'
+      )
         collectCallable(node.action.callee.callable, depth + 1);
       if (node.type === 'call' && node.call.callee.type === 'inline')
         collectCallable(node.call.callee.callable, depth + 1);

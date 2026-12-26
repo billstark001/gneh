@@ -111,10 +111,11 @@ export function printEffects(effects: EffectNode[], indent = '  '): string {
           if (s.call.callee.type !== 'binding')
             throw new GnehError('MIGRATION_UNREPRESENTABLE', 'Dynamic callable effects cannot be printed as Inkdown.');
           return `${indent}@call ${s.call.callee.name}(${s.call.args.map((argument) => printExpression(argument.ast)).join(', ')});`;
+        case 'publish-callable':
         case 'assign-callable':
           throw new GnehError(
             'MIGRATION_UNREPRESENTABLE',
-            'A callable stored in state has no behavior-preserving Inkdown spelling.',
+            'A callable defined inside an effect has no behavior-preserving Inkdown spelling.',
             s.callable.span,
           );
       }
@@ -123,13 +124,15 @@ export function printEffects(effects: EffectNode[], indent = '  '): string {
 }
 
 function escapeText(text: string): string {
-  return text.replace(/[\\$*_[\]`]/g, '\\$&');
+  return text.replace(/[\\$*_[\]`~{}@|]|[=-](?=>)|<(?=-)/g, '\\$&');
 }
 
 export function toInkdown(passages: PassageIR[]): string {
-  const render = (nodes: StoryNode[]): string =>
-    nodes
-      .map((n) => {
+  const renderLabel = (children: StoryNode[]) => render(children).replace(/^([!?])(?=[ \t]|$)/, '\\$1');
+  const render = (nodes: StoryNode[]): string => {
+    const block = nodes.some((node) => node.type === 'content' && node.kind === 'paragraph');
+    return nodes
+      .map((n, index) => {
         switch (n.type) {
           case 'text':
             return escapeText(n.value);
@@ -141,8 +144,17 @@ export function toInkdown(passages: PassageIR[]): string {
             return `\n@each (${n.name} of ${printExpression(n.items.ast)}${n.key ? `; key ${printExpression(n.key.ast)}` : ''}) {\n${render(n.children)}\n}\n`;
           case 'include':
             return `@${n.target}(${n.props ? printExpression(n.props.ast) : ''})`;
-          case 'choice':
-            return `[[${render(n.children)} -> ${n.target}${n.props ? '(' + printExpression(n.props.ast) + ')' : ''}]]`;
+          case 'navigation': {
+            if (n.action)
+              throw new GnehError(
+                'MIGRATION_UNREPRESENTABLE',
+                'A decision with an inline action needs a rewrite.',
+                n.span,
+              );
+            const prefix = n.intent === 'reference' ? '? ' : n.intent === 'decision' ? '! ' : '';
+            const label = renderLabel(n.children);
+            return `[[${prefix}${label} -> ${n.target}${n.props ? '(' + printExpression(n.props.ast) + ')' : ''}]]`;
+          }
           case 'button':
             if (n.action.callee.type !== 'binding')
               throw new GnehError(
@@ -150,7 +162,7 @@ export function toInkdown(passages: PassageIR[]): string {
                 'Inline callable actions cannot be printed as link actions.',
                 n.span,
               );
-            return `[[${render(n.children)} => ${n.action.callee.name}(${n.action.args.map((argument) => printExpression(argument.ast)).join(', ')})]]`;
+            return `[[${renderLabel(n.children)} => ${n.action.callee.name}(${n.action.args.map((argument) => printExpression(argument.ast)).join(', ')})]]`;
           case 'region':
             return `\n@region ${n.name} {\n${render(n.children)}\n}\n`;
           case 'extension':
@@ -163,12 +175,22 @@ export function toInkdown(passages: PassageIR[]): string {
               .join(' ')}}\n${render(n.children)}\n:::\n`;
           case 'effect':
             return `\n@effect {\n${printEffects(n.effects)}\n}\n`;
-          case 'suspend':
+          case 'join':
+            return '\n~+\n';
+          case 'decision-gate':
+            throw new GnehError('MIGRATION_UNREPRESENTABLE', 'Migrate before applying flow policies.', n.span);
+          case 'suspend': {
+            if (n.purpose === 'reading' && n.resume.type === 'manual' && !n.bind && !n.id) {
+              const prior = nodes[index - 1];
+              const ownLine = block || (prior?.type === 'content' && prior.kind === 'break');
+              return ownLine ? '\n~>\n' : '~>';
+            }
             throw new GnehError(
               'MIGRATION_UNREPRESENTABLE',
-              'suspend has no source-language spelling. Keep the IR or rewrite it explicitly.',
+              'This suspension has no source-language spelling. Keep the IR or rewrite it explicitly.',
               n.span,
             );
+          }
           case 'interaction':
           case 'region-change':
           case 'portal':
@@ -206,8 +228,10 @@ export function toInkdown(passages: PassageIR[]): string {
                 return c + '\n\n';
               case 'heading':
                 return '#'.repeat(Number(n.attrs.level) || 1) + ' ' + c + '\n\n';
+              case 'bold':
               case 'strong':
                 return '**' + c + '**';
+              case 'italic':
               case 'emphasis':
                 return '*' + c + '*';
               case 'strike':
@@ -240,11 +264,17 @@ export function toInkdown(passages: PassageIR[]): string {
                 return '\n';
               case 'span':
                 return `[${c}]{${Array.isArray(n.attrs.tokens) ? n.attrs.tokens.map((t) => '.' + t).join(' ') : ''}}`;
+              case 'group':
+              case 'underline':
+              case 'superscript':
+              case 'subscript':
+                throw new GnehError('MIGRATION_UNREPRESENTABLE', `${n.kind} has no equivalent Inkdown markup.`, n.span);
             }
           }
         }
       })
       .join('');
+  };
   return passages
     .map((p) => {
       const metadata = { ...p.metadata };

@@ -1,3 +1,4 @@
+import { GnehError } from '@gneh/core';
 import type {
   CallableIR,
   Dialect,
@@ -30,15 +31,14 @@ export function storyCapabilities(body: StoryNode[], extra: readonly CallableIR[
   }
   function visit(nodes: StoryNode[]) {
     for (const n of nodes) {
-      if (n.type === 'button' || n.type === 'region') capabilities.add('live');
+      if (n.type === 'button' || n.type === 'region' || (n.type === 'navigation' && n.action)) capabilities.add('live');
       if (n.type === 'interaction' || n.type === 'region-change' || n.type === 'control') capabilities.add('live');
       if (n.type === 'extension') capabilities.add('presentation:' + n.name);
       if (n.type === 'invoke') capabilities.add('runtime-extension:' + n.id);
       if (n.type === 'portal') capabilities.add('shell:' + n.name);
       if (n.type === 'callable') visitCallable(n.callable);
       if (n.type === 'effect') visitEffects(n.effects);
-      if ((n.type === 'button' || n.type === 'control') && n.action.callee.type === 'inline')
-        visitCallable(n.action.callee.callable);
+      if ('action' in n && n.action?.callee.type === 'inline') visitCallable(n.action.callee.callable);
       if (n.type === 'if') {
         visit(n.yes);
         visit(n.no);
@@ -54,9 +54,39 @@ export function storyCapabilities(body: StoryNode[], extra: readonly CallableIR[
   return [...capabilities];
 }
 
+/** Pauses must be reached by the normal render walk, never inside a label or a one-shot effect. */
+function checkFlow(nodes: StoryNode[], blocked = false): void {
+  for (const node of nodes) {
+    if ((node.type === 'suspend' || node.type === 'join') && blocked)
+      throw new GnehError(
+        'FLOW_POSITION',
+        'Flow markers are not valid inside labels, initializers or one-shot effects.',
+        node.span,
+      );
+    if (node.type === 'if') {
+      checkFlow(node.yes, blocked);
+      checkFlow(node.no, blocked);
+    } else if (node.type === 'callable' && node.callable.phase === 'view') {
+      checkFlow(node.callable.body as StoryNode[]);
+    } else if ('children' in node) {
+      checkFlow(
+        node.children,
+        blocked ||
+          node.type === 'button' ||
+          node.type === 'navigation' ||
+          node.type === 'region-change' ||
+          node.type === 'portal' ||
+          (node.type === 'content' && node.kind === 'link'),
+      );
+    }
+    if (node.type === 'interaction' || node.type === 'control') checkFlow(node.label, true);
+  }
+}
+
 /** Lower a container passage through a configured markup parser into the shared PassageIR shape. */
 export function basePassage(parsed: ParsedPassage, dialect: Dialect, parser: MarkupParser): PassageIR {
   const body = parser.blocks(parsed.body, parsed.bodyOffset);
+  checkFlow(body, parser.initializer);
   return {
     id: parsed.id,
     name: parsed.name,

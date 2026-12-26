@@ -78,20 +78,41 @@ export function parseSource(
   return parsed;
 }
 
+/** Walk markup wherever it is declared, including views created by custom macro effects. */
 export function walkNodes(nodes: StoryNode[], fn: (node: StoryNode) => void): void {
-  for (const n of nodes) {
-    fn(n);
-    if (n.type === 'if') {
-      walkNodes(n.yes, fn);
-      walkNodes(n.no, fn);
-    } else if (n.type === 'callable' && n.callable.phase === 'view') {
-      walkNodes(n.callable.body as StoryNode[], fn);
-    } else {
-      if ('children' in n) walkNodes(n.children, fn);
-      if (n.type === 'interaction') walkNodes(n.label, fn);
-      if (n.type === 'control') walkNodes(n.label, fn);
+  function callable(value: CallableIR): void {
+    if (value.phase === 'view') visit(value.body as StoryNode[]);
+    else if (value.phase === 'effect') effects(value.body as EffectNode[]);
+    else effects((value.body as ValueCallableBodyIR).effects);
+  }
+  function effects(list: EffectNode[]): void {
+    for (const effect of list) {
+      if (effect.type === 'assign-callable' || effect.type === 'publish-callable') callable(effect.callable);
+      else if (effect.type === 'call' && effect.call.callee.type === 'inline') callable(effect.call.callee.callable);
+      else if (effect.type === 'each') effects(effect.body);
+      else if (effect.type === 'if') {
+        effects(effect.yes);
+        effects(effect.no);
+      }
     }
   }
+  function visit(body: StoryNode[]): void {
+    for (const node of body) {
+      fn(node);
+      if (node.type === 'if') {
+        visit(node.yes);
+        visit(node.no);
+      } else if (node.type === 'callable') callable(node.callable);
+      else if (node.type === 'effect') effects(node.effects);
+      else {
+        if ('action' in node && node.action?.callee.type === 'inline') callable(node.action.callee.callable);
+        if (node.type === 'call' && node.call.callee.type === 'inline') callable(node.call.callee.callable);
+        if (node.type === 'interaction' || node.type === 'control') visit(node.label);
+        if ('children' in node) visit(node.children);
+      }
+    }
+  }
+  visit(nodes);
 }
 
 export function compileProject(sources: SourceInput[], options: CompileOptions = {}): CompileResult {
@@ -173,7 +194,7 @@ export function compileProject(sources: SourceInput[], options: CompileOptions =
         p.span,
       );
     const validateNode = (n: StoryNode) => {
-      if (n.type === 'choice' || n.type === 'include') {
+      if (n.type === 'navigation' || n.type === 'include') {
         const dest = ids.get(n.target);
         if (!dest && !imports.some((binding) => binding.local === n.target))
           error(
@@ -242,9 +263,11 @@ export function compileProject(sources: SourceInput[], options: CompileOptions =
         }
         if (node.type === 'children' && !inView)
           error('CHILDREN_POSITION', '@children is only valid inside a view callable.', node.span);
+        if ((node.type === 'suspend' || node.type === 'join') && !inView && setup.includes(p.id))
+          error('FLOW_SETUP', 'Setup cannot contain a reading boundary.', node.span);
         if (
-          (node.type === 'button' || node.type === 'control') &&
-          node.action.callee.type === 'binding' &&
+          'action' in node &&
+          node.action?.callee.type === 'binding' &&
           names.has(node.action.callee.name) &&
           names.get(node.action.callee.name) !== 'effect'
         )

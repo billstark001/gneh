@@ -12,7 +12,7 @@ import {
   type MacroLowering,
   type SpecialReader,
 } from '@gneh/syntax';
-import { firstString, sugarExpression as expr, wikiLink } from './arguments.js';
+import { firstString, linkArguments, sugarExpression as expr } from './arguments.js';
 import { actionBody } from './actions.js';
 import { sugarcastMarkup } from './markup.js';
 import { discoverWidgets, widgetHeader } from './widgets.js';
@@ -398,35 +398,9 @@ const expandSugarcast: MacroLowering<SugarcastMacroCST, SugarcastMacroMeta> = ({
     }
     case 'link':
     case 'button': {
-      const wiki = wikiLink(m.args);
-      const quoted = wiki ? undefined : firstString(m.args, p, base + m.argStart);
-      const label = wiki?.label ?? quoted!.value;
-      const targetSource = wiki?.target ?? quoted!.rest.trim();
-      let target: string | undefined;
-      let targetExpression: ReturnType<typeof expr>['ast'] | undefined;
-      if (targetSource) {
-        try {
-          const parsed = expr(targetSource, p.span(base + m.argStart, base + m.end - 2));
-          if (parsed.ast.type === 'Literal' && typeof parsed.ast.value === 'string') target = parsed.ast.value;
-          else targetExpression = parsed.ast;
-        } catch {
-          target = targetSource;
-        }
-      }
+      const { label, target, targetExpression, targetSpan } = linkArguments(m.args, p, base + m.argStart);
       const b = readSugarcastBlock(source, m, registry),
         body = b.sections[0];
-      if (target && !targetExpression && !body.body.trim())
-        return {
-          nodes: [
-            {
-              type: 'choice',
-              target,
-              children: [{ type: 'text', value: label, span }],
-              span: p.span(base + index, base + b.end),
-            },
-          ],
-          end: b.end,
-        };
       const bodyEffects = actionBody(
         body.body,
         base + body.base,
@@ -435,13 +409,24 @@ const expandSugarcast: MacroLowering<SugarcastMacroCST, SugarcastMacroMeta> = ({
         readSugarcastMacro,
         (bodySource, opening) => readSugarcastBlock(bodySource, opening, registry),
       );
-      if (target || targetExpression)
+      if (target) {
+        const action = bodyEffects.length
+          ? p.addAction(bodyEffects, body.body, p.span(base + body.base, base + body.base + body.body.length))
+          : undefined;
+        const children: StoryNode[] = [{ type: 'text', value: label, span }];
+        const linkSpan = p.span(base + index, base + b.end);
+        return {
+          nodes: [{ type: 'navigation', intent: 'decision', target, targetSpan, action, children, span: linkSpan }],
+          end: b.end,
+        };
+      }
+      if (targetExpression)
         bodyEffects.push({
           type: 'expression',
           expression: {
             type: 'CallExpression',
             callee: { type: 'Identifier', name: 'navigate' },
-            arguments: [targetExpression ?? { type: 'Literal', value: target! }],
+            arguments: [targetExpression],
             optional: false,
           },
         });

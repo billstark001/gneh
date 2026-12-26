@@ -1,26 +1,8 @@
-import { bindingNames, type EffectNode, type PassageIR, type StoryNode } from '@gneh/core';
+import type { PassageIR } from '@gneh/core';
+import { walkNodes } from './project.js';
 
-export function effectBindings(effects: readonly EffectNode[]): string[] {
-  return effects.flatMap((effect) => {
-    if (effect.type === 'bind') return bindingNames(effect.binding);
-    if (effect.type === 'assign-callable' && effect.target.type === 'Identifier') return [effect.target.name];
-    if (
-      effect.type === 'expression' &&
-      effect.expression.type === 'AssignmentExpression' &&
-      effect.expression.operator === '=' &&
-      effect.expression.left.type === 'Identifier'
-    )
-      return [effect.expression.left.name];
-    return [];
-  });
-}
-
-/** Clone IR and namespace only references that resolve to passages rather than lexical/module bindings. */
-export function namespacePassage(
-  input: PassageIR,
-  passageIds: ReadonlyMap<string, string>,
-  inheritedNames: ReadonlySet<string>,
-): PassageIR {
+/** Namespace static passage references, including those in nested views and effect bodies. */
+export function namespacePassage(input: PassageIR, passageIds: ReadonlyMap<string, string>): PassageIR {
   const passage = structuredClone(input);
   const rewriteExpression = (value: unknown): void => {
     if (!value || typeof value !== 'object') return;
@@ -38,27 +20,9 @@ export function namespacePassage(
       if (Array.isArray(child)) child.forEach(rewriteExpression);
       else rewriteExpression(child);
   };
-  const rewriteNodes = (nodes: StoryNode[], inherited: ReadonlySet<string>): void => {
-    const names = new Set(inherited);
-    for (const node of nodes) {
-      if (node.type === 'include' || node.type === 'choice') node.target = passageIds.get(node.target) ?? node.target;
-      rewriteExpression(node);
-      if (node.type === 'callable') {
-        if (node.callable.name) names.add(node.callable.name);
-        if (node.callable.phase === 'view') {
-          const callableNames = new Set(names);
-          node.callable.params.flatMap(bindingNames).forEach((name) => callableNames.add(name));
-          rewriteNodes(node.callable.body as StoryNode[], callableNames);
-        }
-      } else if (node.type === 'effect') effectBindings(node.effects).forEach((name) => names.add(name));
-      else if (node.type === 'if') {
-        rewriteNodes(node.yes, names);
-        rewriteNodes(node.no, names);
-      } else if ('children' in node) rewriteNodes(node.children, names);
-      if (node.type === 'interaction') rewriteNodes(node.label, names);
-      if (node.type === 'control') rewriteNodes(node.label, names);
-    }
-  };
-  rewriteNodes(passage.body, inheritedNames);
+  walkNodes(passage.body, (node) => {
+    if (node.type === 'include' || node.type === 'navigation') node.target = passageIds.get(node.target) ?? node.target;
+  });
+  rewriteExpression(passage.body);
   return passage;
 }

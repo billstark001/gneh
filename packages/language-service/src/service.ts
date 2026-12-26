@@ -1,6 +1,6 @@
 /** TypeScript-backed projections and cross-passage editor operations. */
 import ts from 'typescript-language-service';
-import { compileProject, printExpression, type SourceInput, type CompileOptions } from '@gneh/compiler';
+import { compileProject, printExpression, walkNodes, type SourceInput, type CompileOptions } from '@gneh/compiler';
 import { karlowe } from '@gneh/karlowe';
 import { sugarcast } from '@gneh/sugarcast';
 import { inkdown } from '@gneh/inkdown';
@@ -300,7 +300,7 @@ export class GnehLanguageService {
               '@region name {\n\n}',
               '{{ }}',
             ];
-    return words.map((label) => ({ label, kind: 'keyword' }));
+    return [...words, '~>', '~+', '[[? ]]', '[[! ]]'].map((label) => ({ label, kind: 'keyword' }));
   }
   definition(file: string, offset: number): Span | undefined {
     this.analyze();
@@ -315,7 +315,7 @@ export class GnehLanguageService {
     let match: RegExpExecArray | null;
     while ((match = header.exec(document))) {
       const index = match[0].indexOf(passage.name);
-      if (index >= 0 && match.index >= passage.span.start - 100 && match.index <= passage.span.start + 100)
+      if (index >= 0 && match.index === passage.span.start)
         return {
           file: passage.span.file,
           start: match.index + index,
@@ -334,9 +334,11 @@ export class GnehLanguageService {
       target: string;
       span: Span;
     }[] = [];
-    const walk = (nodes: StoryNode[]) => {
-      for (const node of nodes) {
-        if (node.type === 'include' || node.type === 'choice') {
+    for (const passage of this.result.passages)
+      walkNodes(passage.body, (node) => {
+        if (node.type === 'navigation' && node.targetSpan) {
+          output.push({ target: node.target, span: node.targetSpan });
+        } else if (node.type === 'include' || node.type === 'navigation') {
           const source = this.documents.get(node.span.file)?.source ?? '',
             slice = source.slice(node.span.start, node.span.end);
           const index = slice.lastIndexOf(node.target);
@@ -350,13 +352,7 @@ export class GnehLanguageService {
               },
             });
         }
-        if (node.type === 'if') {
-          walk(node.yes);
-          walk(node.no);
-        } else if ('children' in node) walk(node.children);
-      }
-    };
-    for (const passage of this.result.passages) walk(passage.body);
+      });
     return output;
   }
   references(file: string, offset: number): Span[] {
@@ -364,7 +360,7 @@ export class GnehLanguageService {
     if (!def) return [];
     this.analyze();
     const p = this.result.passages.find(
-      (p) => p.span.file === def.file && def.start >= p.span.start - 100 && def.start <= p.span.end,
+      (p) => p.span.file === def.file && def.start >= p.span.start && def.start < p.span.end,
     );
     return p
       ? this.linkReferences()

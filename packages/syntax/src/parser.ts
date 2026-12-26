@@ -12,8 +12,8 @@ import {
   type Span,
   type StoryNode,
 } from '@gneh/core';
-import { balanced, splitTopLevel } from './delimiters.js';
-import { splitWikiLink, type LinkSeparatorPolicy } from './links.js';
+import { balanced, splitTopLevel, type DelimiterSkipper } from './delimiters.js';
+import { readWikiLink, type LinkSeparatorPolicy } from './links.js';
 
 const defaultMaxDepth = 100;
 
@@ -74,6 +74,8 @@ export interface MarkupDialect {
   quote?: (line: string) => QuoteMatch | undefined;
   /** How generic wiki links choose among mixed `|`, `->`, and `<-` separators. */
   linkSeparators?: LinkSeparatorPolicy;
+  /** Protect dialect literals containing link punctuation while locating the target. */
+  skipLinkLiteral?: DelimiterSkipper;
   paragraphs?: boolean;
   preserveBlankLines?: boolean;
 }
@@ -105,6 +107,7 @@ export class MarkupParser {
   evaluation: 'reactive' | 'materialized' = 'reactive';
   readonly constants: Record<string, Expression> = {};
   private depth = 0;
+  private labelDepth = 0;
   constructor(readonly options: SyntaxOptions) {}
   get nesting(): number {
     return this.depth;
@@ -224,9 +227,36 @@ export class MarkupParser {
   readSpecial(source: string, index: number, base: number, inline: boolean): ReadResult | undefined {
     return this.options.special?.(source, index, base, this, inline);
   }
-  inline(source: string, base = 0): StoryNode[] {
+  get inLinkLabel(): boolean {
+    return this.labelDepth > 0;
+  }
+  linkLabel(source: string, base: number): StoryNode[] {
+    this.labelDepth++;
+    try {
+      return this.inline(source, base);
+    } finally {
+      this.labelDepth--;
+    }
+  }
+  inline(source: string, base = 0, blockEnd?: number): StoryNode[] {
     return this.guard(() => {
-      const result: StoryNode[] = [];
+      // Standalone flow markers split paragraphs only when scanned in body prose.
+      // Recognize them here so a previous code, literal or comment token owns its entire body.
+      const paragraphs = blockEnd !== undefined && (this.options.markup.paragraphs ?? true);
+      const blocks: StoryNode[] = [];
+      let paragraphStart = base;
+      let result: StoryNode[] = [];
+      const finishParagraph = (end: number) => {
+        if (result.length)
+          blocks.push({
+            type: 'content',
+            kind: 'paragraph',
+            attrs: {},
+            children: result,
+            span: this.span(paragraphStart, end),
+          });
+        result = [];
+      };
       let i = 0,
         start = 0,
         text = '';
@@ -236,6 +266,40 @@ export class MarkupParser {
         start = i;
       };
       while (i < source.length) {
+        if ((i === 0 && blockEnd !== undefined) || source[i - 1] === '\n') {
+          const marker = /^([ \t]*)(~[+>])[ \t]*(?:\r?\n|$)/.exec(source.slice(i));
+          if (marker) {
+            if (paragraphs) text = text.replace(/\r?\n$/, '');
+            flush();
+            const offset = base + i + marker[1].length;
+            const span = this.span(offset, offset + 2);
+            if (paragraphs) finishParagraph(base + i);
+            const output = paragraphs ? blocks : result;
+            if (marker[2] === '~+') output.push({ type: 'join', span });
+            else output.push({ type: 'suspend', purpose: 'reading', resume: { type: 'manual' }, span });
+            i += marker[0].length;
+            start = i;
+            paragraphStart = base + i;
+            continue;
+          }
+        }
+        if (source.startsWith('\\~>', i) || source.startsWith('\\~+', i)) {
+          text += source.slice(i + 1, i + 3);
+          i += 3;
+          continue;
+        }
+        if (source.startsWith('~>', i)) {
+          flush();
+          result.push({
+            type: 'suspend',
+            purpose: 'reading',
+            resume: { type: 'manual' },
+            span: this.span(base + i, base + i + 2),
+          });
+          i += 2;
+          start = i;
+          continue;
+        }
         const dialect = this.options.markup.inline?.(source, i, base, this);
         if (dialect) {
           flush();
@@ -263,47 +327,9 @@ export class MarkupParser {
             continue;
           }
           flush();
-          const end = source.indexOf(']]', i + 2);
-          if (end < 0) this.error('LINK_CLOSE', 'Unclosed [[link]]', base + i);
-          const inside = source.slice(i + 2, end);
-          if (inside.includes(']['))
-            this.error(
-              'LINK_SETTER',
-              'Legacy link setters are unsupported. Use a named action.',
-              base + i,
-              base + end + 2,
-            );
-          let label = inside.trim(),
-            target = inside.trim(),
-            action = false;
-          let at = inside.indexOf('=>');
-          if (at >= 0) {
-            label = inside.slice(0, at).trim();
-            target = inside.slice(at + 2).trim();
-            action = true;
-          } else {
-            ({ label, target } = splitWikiLink(inside, this.options.markup.linkSeparators));
-          }
-          const children = this.inline(label, base + i + 2 + inside.indexOf(label));
-          const span = this.span(base + i, base + end + 2);
-          if (action)
-            result.push({
-              type: 'button',
-              action: this.effectCall(target, base + i + 2 + inside.indexOf(target)),
-              children,
-              span,
-            });
-          else {
-            let props: Expression | undefined;
-            const m = /^([^()]+)\(([\s\S]*)\)$/.exec(target);
-            if (m) {
-              const exp = m[2];
-              props = exp.trim() ? this.expr(exp, base + i + 2 + inside.lastIndexOf(exp)) : undefined;
-              target = m[1].trim();
-            }
-            result.push({ type: 'choice', target, props, children, span });
-          }
-          i = end + 2;
+          const link = readWikiLink(source, i, base, this);
+          result.push(...link.nodes);
+          i = link.end;
           start = i;
           continue;
         }
@@ -352,7 +378,9 @@ export class MarkupParser {
         i++;
       }
       flush();
-      return result;
+      if (!paragraphs) return result;
+      finishParagraph(blockEnd);
+      return blocks;
     });
   }
   blocks(source: string, base = 0): StoryNode[] {
@@ -451,15 +479,7 @@ export class MarkupParser {
         }
         cursor = this.options.extendParagraph?.(source, i, cursor) ?? cursor;
         const text = paragraphs ? source.slice(i, cursor).replace(/\r?\n$/, '') : source.slice(i, cursor);
-        if (paragraphs)
-          result.push({
-            type: 'content',
-            kind: 'paragraph',
-            attrs: {},
-            children: this.inline(text, base + i),
-            span: this.span(base + i, base + cursor),
-          });
-        else result.push(...this.inline(text, base + i));
+        result.push(...this.inline(text, base + i, base + cursor));
         i = cursor;
       }
       return result;

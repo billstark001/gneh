@@ -38,7 +38,8 @@ function runCase(item: ConformanceCase): string {
     for (const step of item.options.steps ?? []) {
       if ('activate' in step) {
         const target = descendants(story.view).find(
-          (node) => (node.kind === 'button' || node.kind === 'choice') && renderText([node]).trim() === step.activate,
+          (node) =>
+            ['button', 'choice', 'reference'].includes(node.kind) && renderText([node]).trim() === step.activate,
         );
         assert.ok(target?.activate, `Missing interactive node ${JSON.stringify(step.activate)}`);
         target.activate();
@@ -55,6 +56,9 @@ function runCase(item: ConformanceCase): string {
         assert.ok(save, `Missing save ${JSON.stringify(step.load)}`);
         story.load(save);
       } else if ('reset' in step) story.reset();
+      else if ('advance' in step) assert.equal(story.advance(), true, 'No active manual pause');
+      else if ('back' in step) assert.equal(story.back(), true, 'No previous reading location');
+      else if ('forward' in step) assert.equal(story.forward(), true, 'No next reading location');
       else if ('undo' in step) assert.equal(story.undo(), true, 'Nothing to undo');
       else assert.equal(story.redo(), true, 'Nothing to redo');
     }

@@ -31,7 +31,8 @@ export function parseInkdown(source: string, file = 'story.inkdown', options: In
           special: createInkdownDirectiveReader(lowerings),
           isBlockStart: (line) => {
             const match = /^\s*@([A-Za-z_][\w-]*)\b/.exec(line);
-            return !!match && lowerings.has(match[1]);
+            if (!match) return false;
+            return lowerings.has(match[1]) || /^[ \t]*(?:\(.*\))?[ \t]*\r?\n?$/.test(line.slice(match[0].length));
           },
           contextName: passage.name,
           initializer,

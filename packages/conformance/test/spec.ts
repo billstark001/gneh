@@ -10,6 +10,9 @@ export type CaseStep =
   | { navigate: { target: string; props?: State } }
   | { save: string }
   | { load: string }
+  | { advance: true }
+  | { back: true }
+  | { forward: true }
   | { reset: true }
   | { undo: true }
   | { redo: true };
@@ -62,6 +65,7 @@ function parseOptions(value: string, file: string, name: string): CaseOptions {
         if (!isRecord(step) || Object.keys(step).length !== 1) return true;
         if (typeof step.activate === 'string' || typeof step.save === 'string' || typeof step.load === 'string')
           return false;
+        if (step.advance === true || step.back === true || step.forward === true) return false;
         if (step.reset === true || step.undo === true || step.redo === true) return false;
         if (isRecord(step.change) && typeof step.change.target === 'string' && Object.hasOwn(step.change, 'value'))
           return false;

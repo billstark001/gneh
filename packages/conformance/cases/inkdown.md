@@ -282,5 +282,5 @@ Ready
 ```
 
 ```xml
-<gneh><paragraph key="&quot;i0:root/17:0&quot;"><strong key="&quot;i0:root/17:0/17:0&quot;"><text key="&quot;i0:root/17:0/17:0/19:0&quot;">bold</text></strong></paragraph></gneh>
+<gneh><paragraph key="&quot;i0:root/0&quot;"><strong key="&quot;i0:root/0/0&quot;"><text key="&quot;i0:root/0/0/0&quot;">bold</text></strong></paragraph></gneh>
 ```

@@ -134,3 +134,64 @@ test('nested callable bodies participate in semantic diagnostics', options, () =
     service.dispose();
   }
 });
+
+test('navigation renames preserve intent prefixes, label text, and matching prop strings', options, () => {
+  const service = new Service();
+  try {
+    const file = '/test/reading.inkdown';
+    const source = `:: Start [start]
+[[? End -> End({label: "End"})]]
+[[! End <- End]]
+:: End
+Done`;
+    service.setDocument(file, source);
+    const offset = source.indexOf('End({');
+    const edits = service.rename(file, offset, 'Next');
+    assert.deepEqual(
+      edits.map((edit) => edit.span.start).sort((a, b) => a - b),
+      [offset, source.indexOf('End <-'), source.indexOf(':: End') + 3],
+    );
+    assert.equal(service.references(file, offset).length, 2);
+  } finally {
+    service.dispose();
+  }
+});
+
+test('rename targets the legacy decision header, leaving labels and action strings untouched', options, () => {
+  const service = new Service({ state: { x: '' } });
+  try {
+    const file = '/test/decisions.sugarcast';
+    const source = `:: Start [start]
+<<link "End" "End">><<set $x = "End">><</link>>
+<<button [[End <- End]]>><<set $x = "End">><</button>>
+:: End
+Done`;
+    service.setDocument(file, source);
+    const offset = source.indexOf('End">>');
+    const edits = service.rename(file, offset, 'Next');
+    assert.deepEqual(
+      edits.map((edit) => edit.span.start).sort((a, b) => a - b),
+      [offset, source.indexOf('End <-'), source.indexOf(':: End') + 3],
+    );
+  } finally {
+    service.dispose();
+  }
+});
+
+test('temporary custom macros and views carry reference spans across a reading pause', options, () => {
+  const service = new Service();
+  try {
+    const file = '/test/custom.karlowe';
+    const source = `:: Start [start]
+(set: _multiply to (macro: num-type _value, [(output-data: _value * 2)]))A~>(print: (_multiply: 4))
+(set: $Go to (macro: [(output:)[A~>[[? Read -> Docs]]]]))($Go:)
+:: Docs
+Done`;
+    service.setDocument(file, source);
+    assert.deepEqual(service.diagnostics(), []);
+    const offset = source.indexOf('Docs');
+    assert.deepEqual(service.references(file, offset), [{ file, start: offset, end: offset + 4 }]);
+  } finally {
+    service.dispose();
+  }
+});

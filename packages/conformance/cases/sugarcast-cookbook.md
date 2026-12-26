@@ -329,5 +329,5 @@ true
 ```
 
 ```xml
-<gneh><strong key="&quot;i0:root/17:0&quot;"><text key="&quot;i0:root/17:0/19:0&quot;">bold</text></strong></gneh>
+<gneh><strong key="&quot;i0:root/0&quot;"><text key="&quot;i0:root/0/0&quot;">bold</text></strong></gneh>
 ```

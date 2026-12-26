@@ -35,14 +35,16 @@ Add1
 
 `steps` executes operations in order. A step may:
 
-- activate a visible button or choice with `{ "activate": "Label" }`;
+- activate a visible button, reference or choice with `{ "activate": "Label" }`;
 - change a visible control with `{ "change": { "target": "Label", "value": true } }`;
+- advance a manual reading boundary with `{ "advance": true }`;
+- traverse the reference stack with `{ "back": true }` or `{ "forward": true }`;
 - navigate with `{ "navigate": { "target": "Passage", "props": {} } }`;
 - save or load an in-case named checkpoint with `{ "save": "name" }` or `{ "load": "name" }`;
 - reset the Story with `{ "reset": true }`; or
 - request history traversal with `{ "undo": true }` or `{ "redo": true }`.
 
-`entry` selects the initial canonical passage ID. An `expect` object may assert final `state`, `current`, sorted Story-global `registrations`, `canUndo`, and `canRedo` in addition to the renderer output. `{ "expect": { "error": true } }` instead expects compilation or execution to fail and compares its diagnostic or error with a `text` output fence. Named saves exist only during one case. The runner rejects unknown configuration fields, malformed steps, missing saves, and missing interactive targets.
+`entry` selects the initial canonical passage ID. An `expect` object may assert final `state`, `current`, sorted Story-global `registrations`, `canUndo`, and `canRedo` in addition to the renderer output. `{ "expect": { "error": true } }` instead expects compilation or execution to fail and compares its diagnostic or error with a `text` output fence. Passage header metadata can override the default flow and navigation options, as shown in [the reading cases](cases/reading.md). Named saves exist only during one case. The runner rejects unknown configuration fields, malformed steps, missing saves, and missing interactive targets.
 
 Fence length is significant: a closing fence must use the opening character and at least the opening length. Use a longer outer fence when an Inkdown input contains Markdown fences:
 

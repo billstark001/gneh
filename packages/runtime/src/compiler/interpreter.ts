@@ -1,8 +1,10 @@
 /* oxlint-disable max-lines -- keep the exhaustive StoryNode interpreter in one type-checked switch. */
 import {
+  GnehError,
   display,
   bindPattern,
   bindParameters,
+  bindingNames,
   bindingOwner,
   executeEffects,
   evaluateExpression,
@@ -19,11 +21,16 @@ import {
   type StoryNode,
   type View,
 } from '@gneh/core';
+import { createFlowCursor, planFlow } from './segmentation.js';
 import { CallableRuntime, type ChildrenInvocation } from './callable-runtime.js';
 import { definePassage } from '../definitions/fragment.js';
 import { isAuthoredCallable } from '../definitions/callable.js';
 
 const maxIRDepth = 128;
+
+function hasBoundary(views: View[]): boolean {
+  return views.some((view) => view.kind === 'suspend' || (view.children && hasBoundary(view.children)));
+}
 
 export function defineIRFragment(
   ir: PassageIR,
@@ -33,9 +40,12 @@ export function defineIRFragment(
   } = {},
 ): Fragment {
   const runtime = new CallableRuntime(ir);
+  const plans = new WeakMap<FragmentContext['flow'], StoryNode[]>();
+  const cursors = new WeakMap<FragmentContext, ReturnType<typeof createFlowCursor>>();
   const containsSuspend = (body: StoryNode[]): boolean =>
     body.some((node) => {
-      if (node.type === 'suspend') return true;
+      // Dynamically bound views can suspend even when the call site has no children.
+      if (['suspend', 'decision-gate', 'call', 'include', 'children'].includes(node.type)) return true;
       if (node.type === 'if') return containsSuspend(node.yes) || containsSuspend(node.no);
       return 'children' in node && containsSuspend(node.children);
     });
@@ -67,15 +77,15 @@ export function defineIRFragment(
         return {
           type: 'timer',
           durationMs: Number(evaluateValue(node.resume.durationMs, ctx, scope)),
-          clock: node.resume.clock,
+          ...(node.resume.clock ? { clock: node.resume.clock } : {}),
         };
       case 'signal':
         return {
           type: 'signal',
           name: node.resume.name,
-          filter: node.resume.filter
-            ? (evaluateValue(node.resume.filter, ctx, scope) as import('@gneh/core').Json)
-            : undefined,
+          ...(node.resume.filter
+            ? { filter: evaluateValue(node.resume.filter, ctx, scope) as import('@gneh/core').Json }
+            : {}),
         };
       case 'task':
         return {
@@ -85,27 +95,63 @@ export function defineIRFragment(
         };
     }
   };
-  const replayPublications = (effects: EffectNode[], ctx: FragmentContext, scope: Scope): void => {
+  const publishes = (effects: EffectNode[]): boolean =>
+    effects.some(
+      (effect) =>
+        effect.type === 'publish-callable' ||
+        (effect.type === 'if' && (publishes(effect.yes) || publishes(effect.no))) ||
+        (effect.type === 'each' && publishes(effect.body)),
+    );
+  const restoreBindings = (effects: EffectNode[], ctx: FragmentContext, scope: Scope): void => {
     for (const effect of effects) {
       if (effect.type === 'publish-callable') ctx.publish(effect.name, runtime.callableValue(effect.callable, scope));
-      else if (effect.type === 'if')
-        replayPublications(
+      else if (
+        effect.type === 'assign-callable' &&
+        effect.target.type === 'Identifier' &&
+        effect.target.name.startsWith('_')
+      ) {
+        const name = effect.target.name;
+        const owner = bindingOwner(scope, name) ?? scope;
+        if (!Object.hasOwn(owner, name) || runtime.resolve(owner[name]))
+          owner[name] = runtime.callableValue(effect.callable, scope);
+      } else if (effect.type === 'bind' && effect.mutable === false) {
+        for (const name of bindingNames(effect.binding))
+          if (Object.hasOwn(scope, name)) Object.defineProperty(scope, name, { writable: false });
+      } else if (effect.type === 'if' && (publishes(effect.yes) || publishes(effect.no)))
+        restoreBindings(
           evaluateExpression(effect.test, runtime.context(ctx), scope) ? effect.yes : effect.no,
           ctx,
           lexicalScope(scope),
         );
-      else if (effect.type === 'each') {
+      else if (effect.type === 'each' && publishes(effect.body)) {
         const items = evaluateExpression(effect.items, runtime.context(ctx), scope);
         invariant(Array.isArray(items), 'E_ITERABLE', 'Loop requires an array.');
         for (const item of items) {
           const child = lexicalScope(scope);
           bindPattern(effect.binding, item, ctx, child);
-          replayPublications(effect.body, ctx, child);
+          restoreBindings(effect.body, ctx, child);
         }
       }
     }
   };
   let nodeDepth = 0;
+  let atomicDepth = 0;
+  // A dynamic view or an included fragment can hide stops from the parser.
+  function atomicNodes(body: StoryNode[], ctx: FragmentContext, scope: Scope, path: string): View[] {
+    const suspended = ctx.suspended;
+    atomicDepth++;
+    try {
+      const views = nodes(body, ctx, scope, path);
+      invariant(
+        suspended === ctx.suspended && !hasBoundary(views),
+        'FLOW_POSITION',
+        'Flow markers are not valid inside labels or one-shot effects.',
+      );
+      return views;
+    } finally {
+      atomicDepth--;
+    }
+  }
   function nodes(body: StoryNode[], ctx: FragmentContext, parent: Scope, path: string, existing = false): View[] {
     invariant(nodeDepth < maxIRDepth, 'IR_DEPTH', 'Maximum runtime IR nesting exceeded.');
     nodeDepth++;
@@ -116,15 +162,31 @@ export function defineIRFragment(
     }
   }
   function renderNodes(body: StoryNode[], ctx: FragmentContext, parent: Scope, path: string, existing = false): View[] {
+    let cursor = cursors.get(ctx);
+    if (!cursor) cursors.set(ctx, (cursor = createFlowCursor()));
     const scope = existing ? parent : blockScope(body, parent, ctx, path);
-    if (!inheritedNames.has(scope)) inheritedNames.set(scope, new Set(Object.keys(scope)));
+    const firstVisit = !inheritedNames.has(scope);
+    if (firstVisit) inheritedNames.set(scope, new Set(Object.keys(scope)));
     const output: View[] = [];
     for (let index = 0; index < body.length; index++) {
       const node = body[index];
+      if (atomicDepth && (node.type === 'join' || node.type === 'suspend' || node.type === 'decision-gate'))
+        throw new GnehError(
+          'FLOW_POSITION',
+          'Flow markers are not valid inside labels or one-shot effects.',
+          node.span,
+        );
       ctx.step();
-      const key = `${path}/${node.span.start}:${index}`;
+      const key = `${path}/${index}`;
       const viewKey = `${ctx.instanceId}${key.slice(ctx.mountKey.length)}`;
-      const rendered = ((): View[] => {
+      // Once a control block has completed, release its values for reactive
+      // updates. Remember the traversal so new keys cannot rewind the reader.
+      const resumable =
+        node.type === 'if'
+          ? containsSuspend(node.yes) || containsSuspend(node.no)
+          : node.type === 'each' && containsSuspend(node.children);
+      const completed = resumable && ctx.continuation<boolean>('flow:completed:' + key, () => false);
+      const rendered = cursor.visit(node, completed, (): View[] => {
         switch (node.type) {
           case 'text':
             return [{ kind: 'text', text: node.value, key: viewKey }];
@@ -134,14 +196,31 @@ export function defineIRFragment(
                 kind: node.kind,
                 key: viewKey,
                 attrs: node.attrs,
-                children: nodes(node.children, ctx, scope, key),
+                children:
+                  node.kind === 'link'
+                    ? atomicNodes(node.children, ctx, scope, key)
+                    : nodes(node.children, ctx, scope, key),
               },
             ];
-          case 'effect':
-            ctx.effect(key, (initial) => executeEffects(node.effects, initial, scope, runtime));
-            if (ctx.restoring) replayPublications(node.effects, ctx, scope);
+          case 'effect': {
+            let executed = false;
+            ctx.effect(key, (initial) => {
+              executed = true;
+              executeEffects(node.effects, initial, scope, runtime);
+            });
+            // A saved scope can first become visible long after load() returns.
+            if (firstVisit && !executed) restoreBindings(node.effects, ctx, scope);
+            return [];
+          }
+          case 'join':
+            cursor.join();
+            return [];
+          case 'decision-gate':
+            if (node.start) cursor.startDecisions();
+            else if (cursor.shouldGate()) ctx.suspend(key, { type: 'decision' });
             return [];
           case 'suspend': {
+            if (!cursor.shouldSuspend(node)) return [];
             const suspensionKey = `${path}/suspend:${node.id ?? index}`;
             const active = ctx.suspend(
               suspensionKey,
@@ -149,6 +228,7 @@ export function defineIRFragment(
               node.bind
                 ? (value, actionContext) => bindPattern(node.bind!, value ?? null, actionContext, scope)
                 : undefined,
+              node.purpose === 'reading' ? (cursor.revisiting ? 'end' : 'boundary') : undefined,
             );
             return [{ kind: 'suspend', key: suspensionKey, attrs: { active } }];
           }
@@ -156,18 +236,16 @@ export function defineIRFragment(
             return [{ kind: 'text', key: viewKey, text: display(valueAt(node.expression, ctx, scope, key)) }];
           case 'if': {
             const continuationKey = `flow:branch:${key}`;
-            const resumable = containsSuspend(node.yes) || containsSuspend(node.no);
             const selected = resumable
               ? ctx.continuation(continuationKey, (initial) =>
                   Boolean(valueAt(node.test, initial, scope, key + '/test')),
                 )
               : Boolean(valueAt(node.test, ctx, scope, key + '/test'));
-            const branch = nodes(selected ? node.yes : node.no, ctx, scope, key + '/branch');
+            const branch = nodes(selected ? node.yes : node.no, ctx, scope, key + (selected ? '/yes' : '/no'));
             if (resumable && !ctx.suspended) ctx.deleteContinuation(continuationKey);
             return branch;
           }
           case 'each': {
-            const resumable = containsSuspend(node.children);
             const items = resumable
               ? ctx.continuation(`flow:items:${key}`, (initial) => {
                   const initialItems = valueAt(node.items, initial, scope, key + '/items');
@@ -213,26 +291,39 @@ export function defineIRFragment(
             );
             return ctx.include(node.target, props as FragmentProps, key);
           }
-          case 'choice':
+          case 'navigation': {
+            const intent = node.intent === 'default' ? ctx.defaultIntent : node.intent;
+            const children = atomicNodes(node.children, ctx, scope, key);
+            const props = () => (node.props ? valueAt(node.props, ctx, scope, key + '/props') : {}) as FragmentProps;
+            if (intent === 'reference') {
+              invariant(!node.action, 'REFERENCE_ACTION', 'A reference cannot execute an action.');
+              return [{ ...ctx.link(children, node.target, props(), intent), key: viewKey }];
+            }
+            const action = node.action;
             return [
               {
                 kind: 'choice',
                 key: viewKey,
                 attrs: { target: node.target },
-                children: nodes(node.children, ctx, scope, key),
+                children,
                 activate: () => {
-                  const props = node.props ? valueAt(node.props, ctx, scope, key + '/props') : {};
-                  ctx.navigate(node.target, props as FragmentProps);
+                  const destination = props();
+                  if (!action) return ctx.navigate(node.target, destination);
+                  ctx.dispatch((actionCtx) => {
+                    runtime.invokeEffect(action, actionCtx, scope);
+                    actionCtx.navigate(node.target, destination);
+                  });
                 },
               },
             ];
+          }
           case 'button': {
             const invocation = { call: node.action, environment: scope };
             return [
               {
                 kind: 'button',
                 key: viewKey,
-                children: nodes(node.children, ctx, scope, key),
+                children: atomicNodes(node.children, ctx, scope, key),
                 activate: () =>
                   ctx.dispatch((actionCtx) => {
                     runtime.invokeEffect(invocation.call, actionCtx, invocation.environment);
@@ -251,7 +342,7 @@ export function defineIRFragment(
               {
                 kind: 'button',
                 key: viewKey + '/trigger',
-                children: nodes(node.label, ctx, scope, key + '/label'),
+                children: atomicNodes(node.label, ctx, scope, key + '/label'),
                 activate: () =>
                   ctx.dispatch((actionCtx) => {
                     const current = actionCtx.local(countKey, () => 0);
@@ -267,7 +358,7 @@ export function defineIRFragment(
             return [ctx.regionView(node.name, () => nodes(node.children, ctx, scope, key))];
           case 'region-change':
             ctx.effect(key, (initial) => {
-              const content = nodes(node.children, initial, scope, key + '/content');
+              const content = atomicNodes(node.children, initial, scope, key + '/content');
               const region = initial.region(node.name);
               if (node.mode === 'replace') region.set(content);
               else if (node.mode === 'prepend') region.prepend(content);
@@ -279,7 +370,7 @@ export function defineIRFragment(
               const cleanup = initial.host('portal', [
                 node.name,
                 node.mode,
-                nodes(node.children, initial, scope, key + '/content'),
+                atomicNodes(node.children, initial, scope, key + '/content'),
               ]);
               if (typeof cleanup === 'function') initial.onDispose(cleanup as () => void);
             });
@@ -295,7 +386,7 @@ export function defineIRFragment(
                 kind: `control:${node.control}`,
                 key: viewKey,
                 attrs: { options, value, checked: Boolean(value) },
-                children: nodes(node.label, ctx, scope, key + '/label'),
+                children: atomicNodes(node.label, ctx, scope, key + '/label'),
                 change: (value) =>
                   ctx.dispatch((actionCtx) =>
                     runtime.invokeEffect(invocation.call, actionCtx, invocation.environment, [value]),
@@ -332,14 +423,17 @@ export function defineIRFragment(
             if (target.phase === 'value')
               return [{ kind: 'text', key: viewKey, text: display(runtime.invokeValue(target, args, ctx)) }];
             invariant(target.phase === 'view', 'E_CALLABLE_PHASE', `Cannot call a ${target.phase} callable as a view.`);
-            const child = lexicalScope(target.environment, {
+            const child = ctx.local(`scope:${key}/callable`, () => lexicalScope(target.environment));
+            const parameters = lexicalScope(target.environment, {
               __children: {
                 body: node.children,
                 environment: scope,
                 path: `${key}/children`,
               } satisfies ChildrenInvocation,
             });
-            bindParameters(target.declaration.params, args, ctx, child);
+            bindParameters(target.declaration.params, args, ctx, parameters);
+            // Refresh reactive arguments but retain the view's own lexical slots across pauses.
+            Object.defineProperties(child, Object.getOwnPropertyDescriptors(parameters));
             return nodes(target.declaration.body as StoryNode[], ctx, child, `${key}/callable`, true);
           }
           case 'callable':
@@ -411,7 +505,7 @@ export function defineIRFragment(
                   valueAt(argument, initial, scope, `${key}/argument:${argumentIndex}`),
                 );
                 initial.invokeExtension(node.id, 'effect', args, () =>
-                  nodes(node.children, initial, scope, key + '/children'),
+                  atomicNodes(node.children, initial, scope, key + '/children'),
                 );
               });
               return [];
@@ -423,7 +517,9 @@ export function defineIRFragment(
             return ctx.invokeExtension(node.id, 'view', args, children);
           }
         }
-      })();
+      });
+      if (resumable && !ctx.suspended && !completed) ctx.setContinuation('flow:completed:' + key, true);
+      cursor.observe(rendered);
       output.push(...rendered);
       if (ctx.suspended) break;
     }
@@ -451,7 +547,12 @@ export function defineIRFragment(
               ),
             ),
           );
-      return nodes(ir.body, ctx, root, ctx.mountKey, true);
+      let body = plans.get(ctx.flow);
+      if (!body) {
+        body = planFlow(ir.body, ctx.flow, ctx.defaultIntent);
+        plans.set(ctx.flow, body);
+      }
+      return nodes(body, ctx, root, ctx.mountKey, true);
     },
   });
 }

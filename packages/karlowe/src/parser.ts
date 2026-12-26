@@ -366,12 +366,15 @@ const expandKarlowe: MacroLowering<KarloweMacroToken, KarloweMacroMeta> = ({
     const args = splitTopLevel(first.args);
     if (args.length !== 2) p.error('KARLOWE_ARGS', '(link-goto:) expects a label and target.', base + index);
     const label = literalString(args[0], p, base + first.argsStart);
-    const target = literalString(args[1], p, base + first.argsStart + first.args.indexOf(args[1]));
+    const targetAt = base + first.argsStart + first.args.lastIndexOf(args[1]);
+    const target = literalString(args[1], p, targetAt);
     return {
       nodes: [
         {
-          type: 'choice',
+          type: 'navigation',
+          intent: 'decision',
           target,
+          targetSpan: p.span(targetAt + 1, targetAt + args[1].length - 1),
           children: [{ type: 'text', value: label, span }],
           span,
         },
@@ -602,7 +605,7 @@ export function createKarloweMacroReader(registry: KarloweLowerings = createKarl
 
     const scanned = readKarloweMacro(source, index);
     if (!scanned) {
-      if (/^\?[A-Za-z_][\w-]*/.test(source.slice(index)))
+      if (!parser.inLinkLabel && /^\?[A-Za-z_][\w-]*/.test(source.slice(index)))
         parser.error('KARLOWE_HOOK', 'A hook reference is only valid as a supported macro argument.', base + index);
       return;
     }

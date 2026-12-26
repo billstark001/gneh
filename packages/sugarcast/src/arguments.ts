@@ -22,9 +22,28 @@ export function firstString(
   return { value: ast.value as string, rest: source.slice(match[0].length) };
 }
 
-export function wikiLink(source: string): { label: string; target: string; rest: string } | undefined {
+/** Only a target in the opening macro is a passage reference. The body can repeat its spelling. */
+export function linkArguments(source: string, parser: MarkupParser, start: number) {
   const match = /^\[\[([\s\S]*?)\]\]\s*/.exec(source);
-  if (!match) return;
-  const { label, target } = splitWikiLink(match[1], 'source-order');
-  return { label, target, rest: source.slice(match[0].length) };
+  const wiki = match && splitWikiLink(match[1], 'source-order');
+  const quoted = wiki ? undefined : firstString(source, parser, start);
+  const label = wiki?.label ?? quoted!.value;
+  const raw = wiki?.target ?? quoted!.rest.trim();
+  const at = start + (wiki ? 2 + wiki.targetAt : source.lastIndexOf(raw));
+  let target: string | undefined;
+  let targetExpression: ReturnType<typeof sugarExpression>['ast'] | undefined;
+  let targetSpan = parser.span(at, at + raw.length);
+  if (wiki && !/^[$_'"]/.test(raw)) target = raw;
+  else if (raw) {
+    try {
+      const parsed = sugarExpression(raw, targetSpan);
+      if (parsed.ast.type === 'Literal' && typeof parsed.ast.value === 'string') {
+        target = parsed.ast.value;
+        targetSpan = parser.span(at + 1, at + raw.length - 1);
+      } else targetExpression = parsed.ast;
+    } catch {
+      target = raw;
+    }
+  }
+  return { label, target, targetExpression, targetSpan };
 }

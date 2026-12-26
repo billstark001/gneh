@@ -111,7 +111,17 @@ export type StoryNode =
   | { type: 'text'; value: string; span: Span }
   | { type: 'content'; kind: ContentKind; attrs: Metadata; children: StoryNode[]; span: Span }
   | { type: 'effect'; effects: EffectNode[]; span: Span }
-  | { type: 'suspend'; id?: string; resume: ResumeConditionIR; bind?: BindingPattern; span: Span }
+  | {
+      type: 'suspend';
+      id?: string;
+      purpose?: 'reading' | 'required';
+      automatic?: boolean;
+      resume: ResumeConditionIR;
+      bind?: BindingPattern;
+      span: Span;
+    }
+  | { type: 'join'; span: Span }
+  | { type: 'decision-gate'; start?: boolean; span: Span }
   | { type: 'value'; expression: Expression; span: Span }
   | { type: 'if'; test: Expression; yes: StoryNode[]; no: StoryNode[]; span: Span }
   | {
@@ -123,7 +133,16 @@ export type StoryNode =
       span: Span;
     }
   | { type: 'include'; target: string; props?: Expression; span: Span }
-  | { type: 'choice'; target: string; props?: Expression; children: StoryNode[]; span: Span }
+  | {
+      type: 'navigation';
+      intent: NavigationIntent | 'default';
+      target: string;
+      targetSpan?: Span;
+      props?: Expression;
+      action?: CallableCallIR;
+      children: StoryNode[];
+      span: Span;
+    }
   | { type: 'button'; action: CallableCallIR; children: StoryNode[]; span: Span }
   | { type: 'call'; call: CallableCallIR; children: StoryNode[]; span: Span }
   | { type: 'callable'; callable: CallableIR; span: Span }

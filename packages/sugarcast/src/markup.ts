@@ -35,7 +35,7 @@ function inline(source: string, index: number, base: number, parser: MarkupParse
     };
   if (character === '\n' || character === '\r') {
     const width = character === '\r' && source[index + 1] === '\n' ? 2 : 1;
-    const joined = /^[^\S\r\n]*\\/.exec(source.slice(index + width));
+    const joined = /^[^\S\r\n]*\\(?!~[+>])/.exec(source.slice(index + width));
     if (joined) return { nodes: [], end: index + width + joined[0].length };
     return {
       nodes: [
@@ -172,9 +172,24 @@ function block(
   });
 }
 
+const linkLiterals = [
+  ['"""', '"""'],
+  ['<nowiki>', '</nowiki>'],
+  ['{{{', '}}}'],
+  ['/*', '*/'],
+  ['/%', '%/'],
+];
+
 export const sugarcastMarkup: MarkupDialect = {
   inline,
   linkSeparators: 'source-order',
+  skipLinkLiteral(source, index) {
+    for (const [open, close] of linkLiterals) {
+      if (!source.startsWith(open, index)) continue;
+      const end = source.indexOf(close, index + open.length);
+      if (end >= 0) return end + close.length;
+    }
+  },
   inlineMarks: [
     ['//', 'emphasis'],
     ["''", 'strong'],

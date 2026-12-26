@@ -36,7 +36,7 @@ test('CLI help, check, metadata and graph are usable without node_modules', () =
   assert.equal(metadata.Status.nav, false);
   assert.equal(metadata.Start.layout.accent, 'amber');
   const graph = JSON.parse(run('graph', 'examples/playground', '--json').stdout);
-  assert.ok(graph.some((edge) => edge.from === 'Start' && edge.to === 'Vault' && edge.kind === 'choice'));
+  assert.ok(graph.some((edge) => edge.from === 'Start' && edge.to === 'Vault' && edge.kind === 'navigation'));
 });
 
 test('CLI compile emits executable modules, declarations, maps and manifest', async () => {
@@ -64,6 +64,32 @@ test('CLI reports unsupported legacy constructs and writes migration diagnostics
     const report = JSON.parse(await fs.readFile(path.join(dir, 'new.inkdown.report.json'), 'utf8'));
     assert.ok(report.diagnostics.some((d) => d.code === 'RUNTIME_EXTENSION_UNDECLARED'));
     await assert.rejects(() => fs.readFile(path.join(dir, 'new.inkdown')));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('migration reports unprintable decisions before writing any passages', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gneh-migrate-'));
+  try {
+    const file = path.join(dir, 'story.sugarcast');
+    await fs.writeFile(
+      file,
+      `:: Start [start]
+<<link "Go" "End">><<set $x = 2>><</link>>
+:: End
+Done`,
+    );
+    const out = path.join(dir, 'story.inkdown');
+    const result = spawnSync(process.execPath, [linkedCli, 'migrate', file, '-o', out], { encoding: 'utf8' });
+    assert.equal(result.status, 1, result.stderr);
+    const report = JSON.parse(await fs.readFile(out + '.report.json', 'utf8'));
+    assert.deepEqual(
+      report.supported.map((s) => s.id),
+      ['End'],
+    );
+    assert.ok(report.diagnostics.some((d) => d.code === 'MIGRATION_UNREPRESENTABLE'));
+    await assert.rejects(() => fs.readFile(out));
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
