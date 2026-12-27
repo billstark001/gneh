@@ -5,4 +5,6 @@ export * from './module.js';
 
 export * from './graph.js';
 
+export * from './expression-printer.js';
+
 export * from './migration.js';
