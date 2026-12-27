@@ -32,7 +32,7 @@ Hello`,
     '/project/story/main.inkdown',
   );
   assert.match(result.code, /"Start"/);
-  assert.match(result.code, /"Card":__p1/);
+  assert.match(result.code, /"id":"Card"/);
   assert.equal(result.map.version, 3);
   assert.equal(
     gneh.handleHotUpdate,

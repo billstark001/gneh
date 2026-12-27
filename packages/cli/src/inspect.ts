@@ -31,7 +31,7 @@ export function inspectProject(project: Project, level: InspectionLevel, passage
       sources.reduce((total, source) => total + source.passages.length, 0),
       passage,
     );
-    return { schema: 'gneh.inspect/v1', level, sources };
+    return { schema: 'gneh.inspect/v2', level, sources };
   }
   if (level === 'syntax') {
     const sources = project.sources.map((source) => {
@@ -40,7 +40,7 @@ export function inspectProject(project: Project, level: InspectionLevel, passage
       });
       return {
         path: source.path,
-        passages: selected(parsed.passages, passage),
+        passages: selected(parsed.module.passages, passage),
         diagnostics: parsed.diagnostics,
       };
     });
@@ -48,16 +48,22 @@ export function inspectProject(project: Project, level: InspectionLevel, passage
       sources.reduce((total, source) => total + source.passages.length, 0),
       passage,
     );
-    return { schema: 'gneh.inspect/v1', level, sources };
+    return { schema: 'gneh.inspect/v2', level, sources };
   }
-  const passages = selected(project.result.story.passages, passage);
-  requirePassage(passages.length, passage);
+  const modules = project.result.story.modules.map((module) => ({
+    ...module,
+    passages: selected(module.passages, passage),
+  }));
+  requirePassage(
+    modules.reduce((n, module) => n + module.passages.length, 0),
+    passage,
+  );
   return {
-    schema: 'gneh.inspect/v1',
+    schema: 'gneh.inspect/v2',
     level,
     story: {
       ...project.result.story,
-      passages,
+      modules,
     },
     diagnostics: project.result.diagnostics,
   };

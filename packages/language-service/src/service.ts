@@ -1,11 +1,18 @@
 /** TypeScript-backed projections and cross-passage editor operations. */
 import ts from 'typescript-language-service';
-import { compileProject, printExpression, walkNodes, type SourceInput, type CompileOptions } from '@gneh/compiler';
+import {
+  compileProject,
+  getPassages,
+  printExpression,
+  walkNodes,
+  type SourceInput,
+  type CompileOptions,
+} from '@gneh/compiler';
 import { karlowe } from '@gneh/karlowe';
 import { sugarcast } from '@gneh/sugarcast';
 import { inkdown } from '@gneh/inkdown';
-import { splitPassages, offsetToPosition } from '@gneh/source';
-import type { Diagnostic, Span, StoryNode } from '@gneh/core';
+import { offsetToPosition } from '@gneh/source';
+import type { Diagnostic, Span } from '@gneh/core';
 import { createVirtualFile, inferType, type VirtualFile } from './projection.js';
 
 export interface TextEdit {
@@ -57,6 +64,7 @@ export class GnehLanguageService {
   private revision = 0;
   private cachedRevision = -1;
   private result = compileProject([], { dialects: compatibilityDialects });
+  private passages = getPassages(this.result.story);
   private language: ts.LanguageService;
   constructor(public options: ServiceOptions = {}) {
     const settings: ts.CompilerOptions = {
@@ -110,11 +118,11 @@ export class GnehLanguageService {
       dialects: this.options.dialects ?? compatibilityDialects,
     });
     this.virtuals.clear();
-    for (const [file] of this.documents) {
-      const passages = this.result.passages.filter((p) => p.span.file === file);
-      if (!passages.length) continue;
-      const imports = splitPassages(this.documents.get(file)!.source, file).linkage.imports.map((item) => item.local);
-      const virtual = createVirtualFile(passages, this.result.story.state, this.options.stateTypes, imports);
+    this.passages = getPassages(this.result.story);
+    for (const module of this.result.story.modules) {
+      const { id: file, passages, primary } = module;
+      if (!passages.length && !primary) continue;
+      const virtual = createVirtualFile(module, this.result.story.state, this.options.stateTypes);
       virtual.version = String(this.revision);
       this.virtuals.set(file + '.gneh.ts', virtual);
     }
@@ -146,42 +154,20 @@ export class GnehLanguageService {
     span: Span;
     kind: 'fragment' | 'action' | 'view';
   }[] {
-    const parsed = splitPassages(this.documents.get(file)?.source ?? '', file);
     this.analyze();
-    const symbols = parsed.passages.flatMap((passage) => {
-      const compiled = this.result.passages.find((candidate) => candidate.id === passage.id);
-      const callables: Extract<StoryNode, { type: 'callable' }>[] = [];
-      const collect = (nodes: StoryNode[]): void => {
-        for (const node of nodes) {
-          if (node.type === 'callable') {
-            callables.push(node);
-            if (node.callable.phase === 'view') collect(node.callable.body as StoryNode[]);
-          }
-          if (node.type === 'if') {
-            collect(node.yes);
-            collect(node.no);
-          } else if ('children' in node) collect(node.children);
-        }
-      };
-      collect(compiled?.body ?? []);
-      return [
-        { name: passage.id, span: passage.span, kind: 'fragment' as const },
-        ...callables.flatMap(({ callable }) =>
-          callable.name && callable.phase !== 'value'
-            ? [
-                {
-                  name: callable.name,
-                  span: callable.span,
-                  kind: callable.phase === 'effect' ? ('action' as const) : ('view' as const),
-                },
-              ]
-            : [],
-        ),
-      ];
-    });
-    return [
-      ...new Map(symbols.map((symbol) => [`${symbol.kind}:${symbol.span.start}:${symbol.name}`, symbol])).values(),
-    ];
+    const module = this.result.story.modules.find((candidate) => candidate.id === file);
+    if (!module) return [];
+    const symbols: { name: string; span: Span; kind: 'fragment' | 'action' | 'view' }[] = [];
+    const { primary, passages } = module;
+    for (const passage of primary ? [primary, ...passages] : passages) {
+      if (passage !== primary) symbols.push({ name: passage.id, span: passage.span, kind: 'fragment' });
+      walkNodes(passage.body, (node) => {
+        if (node.type !== 'callable') return;
+        const { name, span, phase } = node.callable;
+        if (name && phase !== 'value') symbols.push({ name, span, kind: phase === 'effect' ? 'action' : 'view' });
+      });
+    }
+    return symbols;
   }
   private sourceOffset(
     file: string,
@@ -236,7 +222,7 @@ export class GnehLanguageService {
         };
     }
     this.analyze();
-    const target = this.result.passages.find((p) => p.id === word.word);
+    const target = this.passages.find((p) => p.id === word.word);
     if (target)
       return {
         contents: `**${target.id}** · ${target.dialect}\n\n\`\`\`json\n${JSON.stringify(target.metadata, null, 2)}\n\`\`\``,
@@ -269,7 +255,7 @@ export class GnehLanguageService {
         : [];
     }
     if (/(?:->|\[\[|\binclude\s+"|\bdisplay:\s*")[^\]\n]*$/.test(prefix))
-      return this.result.passages.map((p) => ({
+      return this.passages.map((p) => ({
         label: p.id,
         detail: p.dialect + ' · ' + p.span.file,
         kind: 'reference',
@@ -298,6 +284,11 @@ export class GnehLanguageService {
               '@action name() {\n  @do $value += 1;\n}',
               '@view name() {\n\n}',
               '@region name {\n\n}',
+              '@pause(name)',
+              '@choose result {\n  @option(value) {Label}\n} @else {\n\n}',
+              '@option(value, enabled) {Label}',
+              '@materialized {\n\n}',
+              '@reactive {\n\n}',
               '{{ }}',
             ];
     return [...words, '~>', '~+', '[[? ]]', '[[! ]]'].map((label) => ({ label, kind: 'keyword' }));
@@ -308,7 +299,7 @@ export class GnehLanguageService {
     const target =
       this.linkReferences().find((r) => r.span.file === file && offset >= r.span.start && offset <= r.span.end)
         ?.target ?? wordAt(source, offset).word;
-    const passage = this.result.passages.find((p) => p.id === target);
+    const passage = this.passages.find((p) => p.id === target);
     if (!passage) return;
     const document = this.documents.get(passage.span.file)?.source ?? '';
     const header = /^::\s*([^\n]+)/gm;
@@ -334,32 +325,40 @@ export class GnehLanguageService {
       target: string;
       span: Span;
     }[] = [];
-    for (const passage of this.result.passages)
-      walkNodes(passage.body, (node) => {
-        if (node.type === 'navigation' && node.targetSpan) {
-          output.push({ target: node.target, span: node.targetSpan });
-        } else if (node.type === 'include' || node.type === 'navigation') {
-          const source = this.documents.get(node.span.file)?.source ?? '',
-            slice = source.slice(node.span.start, node.span.end);
-          const index = slice.lastIndexOf(node.target);
-          if (index >= 0)
-            output.push({
-              target: node.target,
-              span: {
-                file: node.span.file,
-                start: node.span.start + index,
-                end: node.span.start + index + node.target.length,
-              },
-            });
-        }
-      });
+    for (const { primary, passages, imports } of this.result.story.modules) {
+      const names = new Set(imports.map((binding) => binding.local));
+      for (const passage of primary ? [primary, ...passages] : passages)
+        walkNodes(passage.body, (node) => {
+          if (
+            node.type === 'navigation' &&
+            node.target.kind === 'static' &&
+            node.targetSpan &&
+            !names.has(node.target.id)
+          ) {
+            output.push({ target: node.target.id, span: node.targetSpan });
+          } else if (node.type === 'include' && !names.has(node.target)) {
+            const source = this.documents.get(node.span.file)?.source ?? '',
+              slice = source.slice(node.span.start, node.span.end);
+            const index = slice.lastIndexOf(node.target);
+            if (index >= 0)
+              output.push({
+                target: node.target,
+                span: {
+                  file: node.span.file,
+                  start: node.span.start + index,
+                  end: node.span.start + index + node.target.length,
+                },
+              });
+          }
+        });
+    }
     return output;
   }
   references(file: string, offset: number): Span[] {
     const def = this.definition(file, offset);
     if (!def) return [];
     this.analyze();
-    const p = this.result.passages.find(
+    const p = this.passages.find(
       (p) => p.span.file === def.file && def.start >= p.span.start && def.start < p.span.end,
     );
     return p
@@ -376,12 +375,12 @@ export class GnehLanguageService {
     this.analyze();
     const source = this.documents.get(definition.file)?.source ?? '',
       old = source.slice(definition.start, definition.end);
-    const passage = this.result.passages.find((p) => p.name === old && p.id === old);
+    const passage = this.passages.find((p) => p.name === old && p.id === old);
     if (!passage)
       throw new Error(
         'Rename is conservative: explicit id/name overrides must be edited in metadata, then references updated.',
       );
-    if (this.result.passages.some((p) => p.id === newName)) throw new Error('A fragment with this id already exists.');
+    if (this.passages.some((p) => p.id === newName)) throw new Error('A fragment with this id already exists.');
     return [
       { span: definition, newText: newName },
       ...this.linkReferences()

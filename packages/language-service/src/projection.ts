@@ -1,5 +1,5 @@
 import { typedEffects, typedParameter, typedExpression } from './typed-expressions.js';
-import type { EffectNode, Expression, PassageIR, Span, State, StoryNode, ValueCallableBodyIR } from '@gneh/core';
+import type { EffectNode, Expression, ModuleIR, Span, State, StoryNode, ValueCallableBodyIR } from '@gneh/core';
 
 /** A generated range paired with the authoring-language range that produced it. */
 export interface ProjectionMapping {
@@ -34,14 +34,9 @@ export function inferType(value: unknown): string {
  * The projection deliberately stubs imported runtime values as `any`: module checking
  * belongs to the real ESM/Vite project, while this layer checks portable story code.
  */
-export function createVirtualFile(
-  passages: PassageIR[],
-  state: State,
-  stateTypes?: string,
-  bindings: readonly string[] = [],
-): VirtualFile {
-  let code = `export {};\ntype State = ${stateTypes ?? inferType(state)};\ndeclare let state: State;\ndeclare let value: unknown;\ndeclare function display(value: string|number|boolean|null|undefined): void;\ndeclare function contains(container: unknown, value: unknown): boolean;\ndeclare function random(min:number,max:number):number;\ndeclare function either<T>(...values:T[]):T;\ndeclare function array<T>(...values:T[]):T[];\ndeclare function datamap(...values:unknown[]):Record<string,unknown>;\ndeclare function navigate(id:string,props?:object):void;\ndeclare function host(operation:string,...args:unknown[]):unknown;\ndeclare function gnehCallValue(callee:unknown,...args:unknown[]):any;\ndeclare function gnehRegistry(name:string):any;\ndeclare function __missing_effect(...args:any[]):void;\n`;
-  for (const name of bindings) code += `declare const ${name}:any;\n`;
+export function createVirtualFile(module: ModuleIR, state: State, stateTypes?: string): VirtualFile {
+  let code = `export {};\ntype State = ${stateTypes ?? inferType(state)};\ndeclare let state: State;\ndeclare let value: unknown;\ndeclare function display(value: string|number|boolean|null|undefined): void;\ndeclare function contains(container: unknown, value: unknown): boolean;\ndeclare function random(min:number,max:number):number;\ndeclare function either<T>(...values:T[]):T;\ndeclare function array<T>(...values:T[]):T[];\ndeclare function datamap(...values:unknown[]):Record<string,unknown>;\ndeclare function navigate(id:string,props?:object):void;\ndeclare function host(operation:string,...args:unknown[]):unknown;\ndeclare function gnehMacro(name:string):(...args:unknown[])=>any;\ndeclare function __missing_effect(...args:any[]):void;\n`;
+  for (const { local } of module.imports) code += `declare const ${local}:any;\n`;
   const mappings: ProjectionMapping[] = [];
   const emit = (text: string, source?: Span) => {
     const start = code.length;
@@ -64,7 +59,6 @@ export function createVirtualFile(
   const emitNodes = (nodes: StoryNode[]) => {
     for (const node of nodes) {
       switch (node.type) {
-        case 'decision-gate':
         case 'join':
           break;
         case 'suspend':
@@ -88,6 +82,29 @@ export function createVirtualFile(
           emit('display(');
           emitExpression(node.expression);
           emit(');\n');
+          break;
+        case 'select':
+        case 'block':
+          emit('{\n');
+          emitNodes(node.children);
+          emit('}\n');
+          if (node.type === 'select') {
+            if (node.name) emit(`let ${node.name}:any;\n`);
+            emit('{\n');
+            emitNodes(node.empty);
+            emit('}\n');
+          }
+          break;
+        case 'option':
+          emit('void(');
+          emitExpression(node.value);
+          emit(');\n');
+          if (node.enabled) {
+            emit('void(');
+            emitExpression(node.enabled);
+            emit(');\n');
+          }
+          emitNodes(node.children);
           break;
         case 'if':
           emit('if(');
@@ -118,6 +135,11 @@ export function createVirtualFile(
             emit(');\n');
           }
           if (node.type === 'navigation') {
+            if (node.target.kind === 'expression') {
+              emit('navigate(');
+              emitExpression(node.target.expression);
+              emit(');\n');
+            }
             if (node.action) emitEffectCall(node.action);
             emitNodes(node.children);
           }
@@ -166,7 +188,7 @@ export function createVirtualFile(
           break;
         case 'effect':
           for (const effect of node.effects)
-            if (effect.type === 'assign-callable' || effect.type === 'publish-callable')
+            if (effect.type === 'assign-callable')
               emitNodes([{ type: 'callable', callable: effect.callable, span: effect.callable.span }]);
           emit(typedEffects(node.effects, (name) => effectNames.get(name) ?? '__missing_effect') + '\n', node.span);
           break;
@@ -213,6 +235,9 @@ export function createVirtualFile(
     }
   };
 
+  const passages = module.primary ? [module.primary, ...module.passages] : module.passages;
+  let moduleEffects = new Map<string, string>();
+  let moduleViews = new Map<string, string>();
   for (let index = 0; index < passages.length; index++) {
     const passage = passages[index];
     const declarations = passage.body
@@ -222,15 +247,22 @@ export function createVirtualFile(
     effectNames = new Map(
       declarations
         .filter((callable) => callable.phase === 'effect')
-        .map((callable, effectIndex) => [callable.name!, `__effect_${effectIndex}`]),
+        .map((callable, effectIndex) => [callable.name!, `__effect_${index}_${effectIndex}`]),
     );
     viewNames = new Map(
       declarations
         .filter((callable) => callable.phase === 'view')
-        .map((callable, viewIndex) => [callable.name!, `__view_${viewIndex}`]),
+        .map((callable, viewIndex) => [callable.name!, `__view_${index}_${viewIndex}`]),
     );
-    emit(`function __passage${index}(){\n`);
-    emit('let props = {} as Record<string,unknown>;\n');
+    if (passage === module.primary) {
+      moduleEffects = effectNames;
+      moduleViews = viewNames;
+    } else {
+      effectNames = new Map([...moduleEffects, ...effectNames]);
+      viewNames = new Map([...moduleViews, ...viewNames]);
+      emit(`function __passage${index}(){\n`);
+      emit('let props = {} as Record<string,unknown>;\n');
+    }
     for (const [name, expression] of Object.entries(passage.constants)) {
       emit(`const ${name}=`);
       emitExpression(expression);
@@ -250,7 +282,7 @@ export function createVirtualFile(
       emit('}\n');
     }
     emitNodes(passage.body);
-    emit('}\n');
+    if (passage !== module.primary) emit('}\n');
   }
   return { code, mappings, version: '' };
 }

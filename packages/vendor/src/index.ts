@@ -49,7 +49,6 @@ export function readPassageData(
     entry: data.entry,
     state: data.state,
     metadata: data.metadata,
-    mode: 'vendor',
     runtimeExtensionIds: options.runtimeExtensionIds,
     dialects: options.dialects,
   });
@@ -67,14 +66,14 @@ export function createWikifier(options: {
     const id = `wikify_${++counter}`;
     const parsed = parseSource(`:: ${id}\n${source}`, `${id}.${dialect}`, dialect, { dialects: options.dialects });
     assertValid(parsed);
-    if (parsed.passages.length !== 1)
+    if (parsed.module.passages.length !== 1)
       throw new GnehError('WIKIFY_FRAGMENT', 'wikify accepts one fragment, not a multi-passage file.');
-    const p = parsed.passages[0];
+    const p = parsed.module.passages[0];
     let sourceEffect = false;
     walkNodes(p.body, (node) => {
       if (node.type === 'effect' || node.type === 'region-change' || node.type === 'portal') sourceEffect = true;
     });
-    if ((parsed.module?.imports.length ?? 0) || sourceEffect)
+    if (parsed.module.imports.length || sourceEffect)
       throw new GnehError('WIKIFY_EFFECT', 'wikify does not accept ESM imports or source effects.');
     let callableEffect = false;
     walkNodes(p.body, (node) => {

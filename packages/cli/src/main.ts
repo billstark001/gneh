@@ -2,10 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Command, CommanderError, Option } from 'commander';
 import { ABI_VERSION, GnehError } from '@gneh/core';
-import { assertValid, generateModule, graph, parseSource, toInkdown } from '@gneh/compiler';
-import { inkdown } from '@gneh/inkdown';
-import { karlowe } from '@gneh/karlowe';
-import { sugarcast } from '@gneh/sugarcast';
+import { assertValid, generateModule, graph, getPassages, toInkdown } from '@gneh/compiler';
 import { emitTwee, splitPassages } from '@gneh/source';
 import { writeFile } from './files.js';
 import { inspectProject, type InspectionLevel } from './inspect.js';
@@ -63,7 +60,9 @@ export function createProgram(): Command {
       printDiagnostics(project, options.json ?? false);
       if (project.result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) process.exitCode = 1;
       else if (!options.json)
-        console.log(`Checked ${project.sources.length} files / ${project.result.passages.length} passages; no errors.`);
+        console.log(
+          `Checked ${project.sources.length} files / ${getPassages(project.result.story).length} passages; no errors.`,
+        );
     });
 
   addOutput(
@@ -77,7 +76,7 @@ export function createProgram(): Command {
     assertValid(project.result);
     writeOrPrint(
       JSON.stringify(
-        Object.fromEntries(project.result.passages.map((passage) => [passage.id, passage.metadata])),
+        Object.fromEntries(getPassages(project.result.story).map((passage) => [passage.id, passage.metadata])),
         null,
         2,
       ) + '\n',
@@ -93,17 +92,19 @@ export function createProgram(): Command {
     .action((input: string, options: { json?: boolean }) => {
       const project = loadProject(input);
       assertValid(project.result);
-      const edges = graph(project.result.passages);
+      const edges = graph(getPassages(project.result.story));
       console.log(
         options.json
           ? JSON.stringify(edges, null, 2)
           : 'digraph gneh {\n' +
-              project.result.passages.map((passage) => '  ' + JSON.stringify(passage.id) + ';').join('\n') +
+              getPassages(project.result.story)
+                .map((passage) => '  ' + JSON.stringify(passage.id) + ';')
+                .join('\n') +
               '\n' +
               edges
                 .map(
                   (edge) =>
-                    `  ${JSON.stringify(edge.from)} -> ${JSON.stringify(edge.to)} [label=${JSON.stringify(edge.kind === 'navigation' ? edge.intent : edge.kind)}];`,
+                    `  ${JSON.stringify(edge.from)} -> ${JSON.stringify(edge.to === null ? '{{ ' + edge.dynamic.expression.source + ' }}' : edge.to)} [label=${JSON.stringify(edge.kind === 'navigation' ? edge.intent : edge.kind)}];`,
                 )
                 .join('\n') +
               '\n}',
@@ -121,12 +122,8 @@ export function createProgram(): Command {
     printDiagnostics(project);
     assertValid(project.result);
     const output = path.resolve(options.output ?? path.join(project.root, '.gneh', 'esm'));
-    for (const source of project.sources) {
-      const parsed = parseSource(source.source, source.path, source.dialect, {
-        dialects: [inkdown(), karlowe(), sugarcast()],
-      });
-      if (!parsed.passages.length) continue;
-      const emitted = generateModule(parsed, source.source, source.path);
+    for (const [index, source] of project.sources.entries()) {
+      const emitted = generateModule(project.result.story.modules[index], source.source);
       const name = source.path.replace(/\.[^.]+$/, '.mjs');
       writeFile(path.join(output, name), emitted.code + `//# sourceMappingURL=${path.basename(name)}.map\n`);
       writeFile(path.join(output, name + '.map'), JSON.stringify(emitted.map));
@@ -138,7 +135,9 @@ export function createProgram(): Command {
         {
           abi: ABI_VERSION,
           entry: project.result.story.entry,
-          metadata: Object.fromEntries(project.result.passages.map((passage) => [passage.id, passage.metadata])),
+          metadata: Object.fromEntries(
+            getPassages(project.result.story).map((passage) => [passage.id, passage.metadata]),
+          ),
           sources: project.sources.map((source) => ({
             source: source.path,
             module: source.path.replace(/\.[^.]+$/, '.mjs'),
@@ -163,7 +162,8 @@ export function createProgram(): Command {
     const report = output + '.report.json';
     const supported = [];
     const migrated = [];
-    const { diagnostics, passages } = project.result;
+    const { diagnostics, story } = project.result;
+    const passages = getPassages(story);
     for (const passage of passages) {
       const { id, dialect, span } = passage;
       if (

@@ -37,11 +37,9 @@ export function typedEffects(effects: EffectNode[], effectName: (name: string) =
           return effect.call.callee.type === 'binding'
             ? `${effectName(effect.call.callee.name)}(${effect.call.args.map((argument) => print(argument.ast)).join(',')});`
             : `${effect.call.args.map((argument) => `void(${print(argument.ast)});`).join('')}`;
-        case 'publish-callable':
-          return '';
         case 'assign-callable':
-          if (effect.target.type === 'Identifier' && effect.target.name.startsWith('_'))
-            return `var ${effect.target.name}:any;`;
+          if (effect.target.type === 'Identifier')
+            return effect.target.name.startsWith('_') ? `var ${effect.target.name}:any;` : '';
           return `void(${print(effect.target)});`;
       }
     })

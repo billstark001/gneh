@@ -48,7 +48,7 @@ test('CLI compile emits executable modules, declarations, maps and manifest', as
     assert.ok(files.includes('main.mjs'));
     assert.ok(files.includes('main.d.mts'));
     assert.ok(files.includes('main.mjs.map'));
-    assert.equal(JSON.parse(await fs.readFile(path.join(dir, 'manifest.json'), 'utf8')).abi, 1);
+    assert.equal(JSON.parse(await fs.readFile(path.join(dir, 'manifest.json'), 'utf8')).abi, 2);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -151,9 +151,12 @@ test('CLI inspect exposes versioned container, syntax and resolved IR records', 
     const result = run('inspect', 'examples/playground', '--level', level, '--passage', 'Status');
     assert.equal(result.status, 0, result.stderr);
     const record = JSON.parse(result.stdout);
-    assert.equal(record.schema, 'gneh.inspect/v1');
+    assert.equal(record.schema, 'gneh.inspect/v2');
     assert.equal(record.level, level);
-    const passages = level === 'ir' ? record.story.passages : record.sources.flatMap((source) => source.passages);
+    const passages =
+      level === 'ir'
+        ? record.story.modules.flatMap((module) => module.passages)
+        : record.sources.flatMap((source) => source.passages);
     assert.deepEqual(
       passages.map((passage) => passage.id),
       ['Status'],
@@ -169,4 +172,25 @@ test('CLI rejects unknown options and removed inspect aliases', () => {
   const removedAlias = run('inspect', 'examples/playground', '--ir');
   assert.equal(removedAlias.status, 1);
   assert.match(removedAlias.stderr, /unknown option '--ir'/);
+});
+
+test('compile emits every primary-only source listed in the manifest', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'gneh-primary-cli-'));
+  try {
+    await fs.writeFile(
+      path.join(root, 'tools.inkdown'),
+      `---
+exports: [heading]
+---
+@const heading = "Tools"`,
+    );
+    const output = path.join(root, 'output');
+    const compiled = run('compile', root, '-o', output);
+    assert.equal(compiled.status, 0, compiled.stderr);
+    const manifest = JSON.parse(await fs.readFile(path.join(output, 'manifest.json'), 'utf8'));
+    assert.deepEqual(manifest.sources, [{ source: 'tools.inkdown', module: 'tools.mjs' }]);
+    assert.match(await fs.readFile(path.join(output, 'tools.mjs'), 'utf8'), /as heading/);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });

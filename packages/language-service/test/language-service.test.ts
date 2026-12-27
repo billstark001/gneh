@@ -195,3 +195,72 @@ Done`;
     service.dispose();
   }
 });
+
+test('module primary declarations are typed in their own passages only', options, () => {
+  const service = new Service();
+  try {
+    service.setDocument(
+      'local.inkdown',
+      `@const heading = "home"
+:: Home [start]
+{{ heading.toUpperCase() }}`,
+    );
+    service.setDocument(
+      'other.inkdown',
+      `:: Other
+{{ heading.toUpperCase() }}`,
+    );
+    assert.deepEqual(service.diagnostics('local.inkdown'), []);
+    assert.ok(service.diagnostics('other.inkdown').some((diagnostic) => diagnostic.code === 'TS2304'));
+  } finally {
+    service.dispose();
+  }
+});
+
+test('primary views are symbols and their links participate in renaming', options, () => {
+  const service = new Service();
+  try {
+    const source = `@view Menu() {[[Next -> End]]}
+:: Start [start]
+@Menu()
+:: End
+Done`;
+    service.setDocument('main.inkdown', source);
+    assert.deepEqual(
+      service.symbols('main.inkdown').map((s) => s.name),
+      ['Menu', 'Start', 'End'],
+    );
+    const changes = service.rename('main.inkdown', source.lastIndexOf('End'), 'Exit');
+    assert.equal(changes.length, 2);
+    assert.ok(changes.every((change) => source.slice(change.span.start, change.span.end) === 'End'));
+  } finally {
+    service.dispose();
+  }
+});
+
+test('typed decisions project computed destinations, availability and result scope', options, () => {
+  const service = new Service({ state: { next: 'End', available: true } });
+  try {
+    const source = `:: Start [start]
+@choose result {
+  @option($next, $available) {Go}
+} @else {Closed}
+[[! Go -> {{ result }}]]
+[[? Read -> {{ $next }}]]
+:: End
+End`;
+    const file = '/test/decision.inkdown';
+    service.setDocument(file, source);
+    assert.deepEqual(service.diagnostics(), []);
+    assert.equal(service.references(file, source.indexOf(':: End') + 4).length, 0);
+    service.setDocument(
+      file,
+      source.replace('$available', '$missingFlag').replace('{{ $next }}', '{{ $missingTarget }}'),
+    );
+    const diagnostics = service.diagnostics().filter((d) => d.code.startsWith('TS'));
+    assert.ok(diagnostics.some((d) => d.message.includes('missingFlag')));
+    assert.ok(diagnostics.some((d) => d.message.includes('missingTarget')));
+  } finally {
+    service.dispose();
+  }
+});

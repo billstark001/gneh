@@ -227,7 +227,7 @@ export function auditTwineHTML(html, file = 'story.html', options = {}) {
     warnings += result.diagnostics.length - errors.length;
     for (const item of errors) increment(diagnostics, item.code);
     const invocations = [];
-    for (const parsedPassage of result.passages)
+    for (const parsedPassage of result.module.passages)
       walkNodes(parsedPassage.body, (node) => {
         if (node.type === 'invoke') invocations.push(node.id);
       });

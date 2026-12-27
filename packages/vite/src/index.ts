@@ -55,7 +55,9 @@ export function gneh(options: GnehViteOptions): Plugin {
       const { file, dialect } = request;
       const parsed = parseSource(code, file, dialect, { dialects: options.dialects });
       assertValid(parsed);
-      const unresolved = parsed.passages
+      const { primary, passages } = parsed.module;
+      const all = primary ? [primary, ...passages] : passages;
+      const unresolved = all
         .flatMap((passage) => passage.capabilities)
         .find(
           (capability) =>
@@ -64,10 +66,10 @@ export function gneh(options: GnehViteOptions): Plugin {
         );
       if (unresolved) this.error(`Undeclared ${unresolved}. Add its ID to gneh({ runtimeExtensionIds: [...] }).`);
       if (options.live === false) {
-        const live = parsed.passages.find((passage) => passage.capabilities.includes('live'));
+        const live = all.find((passage) => passage.capabilities.includes('live'));
         if (live) this.error(`${live.id} requires a live context.`);
       }
-      const output = generateModule(parsed, code, file);
+      const output = generateModule(parsed.module, code);
       return { code: output.code, map: output.map as never };
     },
   };

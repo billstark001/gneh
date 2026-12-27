@@ -33,7 +33,7 @@ test('Vite plugin compiles native extensions without claiming generic frontend f
     ':: Start [start]\n# Story',
     '/src/story.inkdown',
   );
-  assert.match(compiled.code, /defineIRFragment/);
+  assert.match(compiled.code, /instantiateModule/);
   assert.equal(await transform.call({}, '# Story', '/src/story.md?gneh'), undefined);
 });
 
@@ -59,7 +59,7 @@ test('Vite respects asset queries and dialect-owned extensions', async () => {
     ':: Start [start]\n<<print 2>>',
     '/src/story.sugarcast',
   );
-  assert.match(sugar.code, /defineIRFragment/);
+  assert.match(sugar.code, /instantiateModule/);
   assert.equal(await transform.call({}, '(print: 2)', '/src/story.md?gneh=karlowe'), undefined);
 });
 

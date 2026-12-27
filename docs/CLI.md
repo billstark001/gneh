@@ -77,13 +77,15 @@ gneh import-twine compiled-story.html -o imported-story --report compatibility.j
 
 Neither command executes the HTML or claims engine equivalence. Output directories must be empty. `--report` writes detailed diagnostics, while `--preserve-container` stores the lossless record below `.gneh/import/`. Embedded non-empty styles and scripts are written as separate files; they are never automatically imported or executed.
 
+`compile` emits one module, declaration file and source map for every input, even when a file exports only primary declarations. The manifest records the ABI, chosen entry, passage metadata and source-to-module mapping. Each generated ESM file uses the same `instantiateModule` operation as the data loader. Resolve its ordinary JS dependencies in the application build.
+
 ## Inspection
 
-`inspect` emits `gneh.inspect/v1` JSON at one of three stable boundaries:
+`inspect` emits `gneh.inspect/v2` JSON at one of three stable boundaries:
 
 - `--level container`: Twee/front-matter passages before dialect parsing;
 - `--level syntax`: per-source lowered syntax and diagnostics before project resolution;
-- `--level ir`: the resolved Story IR and project diagnostics (the default).
+- `--level ir` exposes the resolved Story IR and project diagnostics by default. Read `story.modules[i].passages` for routes and `story.modules[i].primary` for the optional initializer.
 
 Use `--passage <canonical-id>` to narrow the result and `-o` to write it to a file. The records are public gneh structures, not Karlowe lexer tokens or another frontend's private parser nodes.
 
