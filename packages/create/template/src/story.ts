@@ -15,12 +15,11 @@ function browserHost(operation: string, args: readonly unknown[], story: Story, 
     case 'open-external':
       return window.open(String(args[0] ?? ''), '_blank', 'noopener,noreferrer');
     case 'restart':
-      window.location.reload();
+      story.reset();
       return;
     case 'save': {
       if (!tx) throw new Error('Save requires an entry effect or action.');
-      const snapshot = story.save();
-      tx.afterCommit(() => localStorage.setItem(slot, snapshot));
+      tx.afterCommit(() => localStorage.setItem(slot, story.save()));
       return null;
     }
     case 'load': {
@@ -40,5 +39,10 @@ function browserHost(operation: string, args: readonly unknown[], story: Story, 
 }
 
 export function createStory(passages: PassageSet, options: StoryOptions): Story {
-  return new Story(passages, { ...options, work: options.work ?? work, host: options.host ?? browserHost });
+  const story = new Story(passages, { ...options, work: options.work ?? work, host: options.host ?? browserHost });
+  const updateActivity = () => story.setActive(!document.hidden);
+  updateActivity();
+  document.addEventListener('visibilitychange', updateActivity);
+  story.onDispose(() => document.removeEventListener('visibilitychange', updateActivity));
+  return story;
 }
