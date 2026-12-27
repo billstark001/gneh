@@ -16,21 +16,51 @@ The project generator writes a fresh ID into `src/work.ts` once. Keep this file 
 
 ## Loading a save
 
-`Story.load()` checks the following fields in order before applying a snapshot. A mismatch leaves the running Story unchanged.
+`story.load(raw)` tries to rebuild the current position with the installed work. A difference in save versions, reading settings, setup code or layout checksums alone does not prevent loading. New captures record `executionKey` and a per-frame `layout` for diagnostics. Either field may be absent in an older save or upgrade draft. They do not establish compatibility or authenticity.
 
-| JSON field     | Meaning                                              | Error            |
-| -------------- | ---------------------------------------------------- | ---------------- |
-| `abi`          | Runtime ABI                                          | `SAVE_ABI`       |
-| `storyId`      | The application's work ID                            | `SAVE_STORY`     |
-| `saveVersion`  | The work's save schema version                       | `SAVE_VERSION`   |
-| `executionKey` | Execution key for passage IDs and effective settings | `SAVE_EXECUTION` |
+The runtime checks these fields before running an upgrade.
 
-Anonymous stories omit `storyId` and can only load anonymous saves. Every save must include `saveVersion` and `executionKey`. The version default applies when creating a Story. Loading never guesses a missing version or reads an older field name. The save format may change during development.
+| JSON field    | Requirement                                                   | Error          |
+| ------------- | ------------------------------------------------------------- | -------------- |
+| `abi`         | A format this runtime can read                                | `SAVE_ABI`     |
+| `storyId`     | Exactly the current work ID, or absent for an anonymous Story | `SAVE_STORY`   |
+| `saveVersion` | A positive safe integer                                       | `SAVE_VERSION` |
+
+After an optional upgrade, loading checks the history containers, current route, reference URL policy, state, props, random seed, continuation data and callable references. Setup runs against the restored world. Rebuilding must reach the saved wait at the same mounted address with a compatible condition. For example, renaming a later pause is safe while removing the current pause raises `SAVE_WAIT`. Compiled requests preserve their saved arguments and check the instruction's type, task operation, signal name or timer clock. A handwritten lazy request is opaque and is not invoked again to inspect its result.
+
+Undo, redo, back and forward positions are checked when visited. Retired routes in those histories do not prevent opening a playable position. A failed traversal leaves the current position and both stacks intact. A reference traversal or an upgrade can remove the last option from a pending selection. Reaching that same selection with no offers binds `null` and continues into its empty arm. New entry effects [wait for an advance](READING.md#first-reach-during-restoration).
+
+An upgrade, validation or reconstruction failure leaves the previous Story, input handles and wait token in place. Errors from subscribers and other post-commit callbacks occur after the new position has become current. See [Story lifecycle](LIFECYCLE.md).
+
+## Upgrading stored data
+
+Pass a synchronous `upgrade` callback to `load` to migrate an older schema. The runtime calls it once with a private draft, the stored version and the current work version. Use ordered version checks to cover releases that the reader skipped. This example moves a score and renames a passage, including every saved route and reference.
+
+```ts
+story.load(raw, {
+  upgrade(draft, oldVersion, newVersion) {
+    for (const snapshot of [draft.present, ...draft.past, ...draft.future]) {
+      if (oldVersion < 2 && newVersion >= 2) {
+        snapshot.state.score = snapshot.state.points ?? 0;
+        delete snapshot.state.points;
+        for (const position of [snapshot, ...snapshot.back, ...snapshot.forward]) {
+          if (position.current === 'Pier') {
+            position.current = 'Harbor';
+            position.continuations.root.fragment = 'Harbor';
+          }
+        }
+      }
+    }
+  },
+});
+```
+
+Edit the draft in place. The runtime ignores return values and rejects thenables with `ASYNC_RESULT`. Throw to cancel the load. Keep external work and Story operations outside the callback. The runtime copies the edited data before installing it, so later changes to a retained draft cannot alter the Story.
+
+Without a callback, loading tries the stored data as supplied. Equal and newer versions skip the callback. The next `story.save()` writes the current work version. Loading does not overwrite the original storage slot.
 
 ## Publishing changes
 
-Keep the ID and version when correcting prose without changing the meaning of stored state or the structure of a saved position. Changing the display projection alone preserves the execution key. Changes to passage IDs, segmentation, reading mode, decision grouping, reading roles or default navigation intent can invalidate it. See [Reading and navigation](READING.md).
-
-The execution key covers the passage set at construction. If a saved position needs a dynamically registered passage, register it again before loading. The execution key does not track every change to passage contents. Increment `saveVersion` if old state or continuation slots would be misinterpreted, even when passage IDs stay the same. The application owns migration of the current snapshot, history and reference positions. When adding an ID to an anonymous release, establish which old saves belong to the work before migrating them.
+Keep the work ID stable. Increase `saveVersion` when changing the meaning of stored data or the addresses of stateful instructions. Use explicit IDs for reading boundaries and stable keys for repeated rows. The runtime cannot detect every semantic change at a reused address. Migrate affected data, including stored callable references and application slots, or clear incompatible histories in the upgrade callback. Register dynamic destinations before visiting them. See [Reading and navigation](READING.md).
 
 Use a work-specific namespace for storage slots. Load checks catch incompatible data after retrieval. They cannot prevent another application from overwriting the same storage key.

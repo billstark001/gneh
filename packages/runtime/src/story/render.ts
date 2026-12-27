@@ -1,4 +1,7 @@
+import { execution } from './execution.js';
+import { select } from './selection.js';
 import {
+  assertSync,
   assertJson,
   cloneState,
   invariant,
@@ -33,7 +36,11 @@ function splitBoundaries(view: View): View[] {
   let part = 0;
   const flush = () => {
     if (!children.length) return;
-    output.push({ ...view, key: view.key ? view.key + ':flow:' + part++ : undefined, children });
+    output.push({
+      ...view,
+      key: view.kind === 'region' ? view.key : view.key ? view.key + ':flow:' + part++ : undefined,
+      children,
+    });
     children = [];
   };
   for (const child of flattened) {
@@ -70,40 +77,75 @@ export function evaluateRenderInput(
   const visit = (value: RenderInput | FlowNode, currentPath: string, hasNext: boolean, revisiting = false): void => {
     if (value && typeof value === 'object' && !Array.isArray(value) && value.kind === 'gneh.flow') {
       const flow = value as Flow;
-      for (let index = 0; index < flow.nodes.length && !context.suspended; index++)
-        visit(flow.nodes[index], currentPath + '/' + index, hasNext || index + 1 < flow.nodes.length, revisiting);
+      const ids = new Set<string>();
+      const segments = flow.nodes.map((node, index) => {
+        const id = node && typeof node === 'object' && 'id' in node ? node.id : undefined;
+        if (id === undefined) return index;
+        invariant(
+          typeof id === 'string' && id.trim() && !ids.has(id),
+          'DUPLICATE_KEY',
+          'Expected a unique nonempty flow ID: ' + id,
+        );
+        ids.add(id);
+        return 'id:' + JSON.stringify(id);
+      });
+      for (let index = 0; index < flow.nodes.length && !context.suspended; index++) {
+        visit(
+          flow.nodes[index],
+          currentPath + '/' + segments[index],
+          hasNext || index + 1 < flow.nodes.length,
+          revisiting,
+        );
+      }
       return;
     }
     if (value && typeof value === 'object' && !Array.isArray(value) && value.kind === 'gneh.flow.lazy') {
       const lazy = value as FlowLazy;
-      visit(lazy.render(context), currentPath + '/' + (lazy.id ?? 'lazy'), hasNext, revisiting);
+      visit(assertSync(lazy.render(context)), currentPath + '/lazy', hasNext, revisiting);
       return;
     }
     if (value && typeof value === 'object' && !Array.isArray(value) && value.kind === 'gneh.flow.suspend') {
       const suspension = value as FlowSuspend;
-      const key = currentPath + '/' + (suspension.id ?? 'suspend');
-      const reading = suspension.purpose === 'reading' && suspension.resume.type === 'manual' && !suspension.bind;
+      const key = currentPath + '/suspend';
+      const store = execution(context);
+      const bindKey = 'flow:result:' + key;
+      const bind = store.slot(bindKey, () => suspension.bind ?? null);
+      const reading = suspension.purpose === 'reading' && suspension.resume.type === 'manual' && !bind;
       const active = context.suspend(
         key,
         suspension.resume,
-        suspension.bind
+        bind
           ? (resumeValue, actionContext) => {
-              actionContext.setContinuation(suspension.bind!, resumeValue ?? null);
+              actionContext.setSlot(bind, resumeValue ?? null);
             }
           : undefined,
         reading ? (hasNext && !revisiting ? 'boundary' : 'end') : undefined,
       );
+      if (!active) store.deleteSlot(bindKey);
       if (reading && !hasNext) return;
       output.push({ kind: 'suspend', key, attrs: { active } });
       return;
     }
+    if (value && typeof value === 'object' && !Array.isArray(value) && value.kind === 'gneh.flow.select') {
+      const key = currentPath + '/select';
+      const selection = select(
+        context,
+        key,
+        () => evaluateRenderInput(context, assertSync(value.render(context)), key + '/offers').view,
+        value.bind ? (action, result) => action.setSlot(value.bind!, result) : undefined,
+      );
+      if (selection.status === 'empty' && value.empty)
+        visit(assertSync(value.empty(context)), key + '/empty', hasNext, revisiting);
+      else output.push(...selection.views);
+      return;
+    }
     if (value && typeof value === 'object' && !Array.isArray(value) && value.kind === 'gneh.flow.each') {
       const each = value as FlowEach;
-      const loopPath = `${currentPath}/${each.id ?? 'each'}`;
+      const loopPath = currentPath + '/each';
       // Recompute completed loops reactively without reopening reading steps for new keys.
-      const completed = revisiting || context.continuation<boolean>(`flow:completed:${loopPath}`, () => false);
-      const items = context.continuation(`flow:items:${loopPath}`, (initial) => {
-        const resolved = typeof each.items === 'function' ? each.items(initial) : each.items;
+      const completed = revisiting || execution(context).slot<boolean>(`flow:completed:${loopPath}`, () => false);
+      const items = execution(context).slot(`flow:items:${loopPath}`, () => {
+        const resolved = typeof each.items === 'function' ? each.items(context) : each.items;
         invariant(Array.isArray(resolved), 'E_ITERABLE', 'A flow loop requires an array.');
         assertJson(resolved);
         return cloneState(resolved as Json[]);
@@ -121,15 +163,15 @@ export function evaluateRenderInput(
         invariant(!seen.has(stable), 'DUPLICATE_KEY', `Duplicate flow loop key: ${stable}`);
         seen.add(stable);
         visit(
-          each.render(item, index, context),
+          assertSync(each.render(item, index, context)),
           `${loopPath}/${stable}`,
           hasNext || index + 1 < items.length,
           completed,
         );
       }
       if (!context.suspended) {
-        context.deleteContinuation(`flow:items:${loopPath}`);
-        if (!completed) context.setContinuation(`flow:completed:${loopPath}`, true);
+        execution(context).deleteSlot(`flow:items:${loopPath}`);
+        if (!completed) execution(context).setSlot(`flow:completed:${loopPath}`, true);
       }
       return;
     }

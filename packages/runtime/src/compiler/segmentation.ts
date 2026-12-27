@@ -1,73 +1,20 @@
-import type { NavigationIntent, ReadingRole, ResolvedFlow, StoryNode, View } from '@gneh/core';
+import type { NavigationIntent, ReadingRole, ResolvedFlow, StoryNode } from '@gneh/core';
+import { sameParagraph, type PlannedNode } from './flow-cursor.js';
 
-// This annotation belongs to the per-story plan, outside the serializable source IR.
-const sameParagraph = Symbol('sameParagraph');
+const decisions = Symbol('decisions');
 
-type PlannedNode = StoryNode & { [sameParagraph]?: boolean };
+type DecisionBoundary = { open?: boolean; close?: boolean };
 
-/** One cursor per pass. Only take a candidate boundary after visible output on the selected path. */
-export function createFlowCursor() {
-  let content = false;
-  let grouping = false;
-  let decision = false;
-  let joined = false;
-  let revisiting = false;
-  const seen = new WeakSet<View>();
-  function observe(views: View[]) {
-    for (const view of views) {
-      // The interpreter reports both a child and its enclosing containers.
-      if (seen.has(view)) continue;
-      seen.add(view);
-      if (view.kind === 'suspend') {
-        content = decision = joined = false;
-      } else if (view.kind === 'choice') {
-        content = decision = true;
-      } else if (view.children?.length) {
-        observe(view.children);
-      } else if (view.kind !== 'break' && (view.kind !== 'text' || view.text?.trim())) {
-        content = true;
-        decision = false;
-      }
-    }
-  }
-  return {
-    observe,
-    get revisiting() {
-      return revisiting;
-    },
-    visit(node: PlannedNode, completed: boolean, render: () => View[]) {
-      // A source line continuation expires with the conditional or loop even
-      // when it renders nothing. An authored join lasts to the next cut.
-      const attached = node[sameParagraph] && content && !joined;
-      if (!attached && !completed) return render();
-      const previous = revisiting;
-      if (attached) joined = true;
-      revisiting ||= completed;
-      try {
-        return render();
-      } finally {
-        revisiting = previous;
-        if (attached) joined = false;
-      }
-    },
-    join() {
-      joined = content;
-    },
-    startDecisions() {
-      if (!grouping) decision = false;
-      grouping = true;
-    },
-    shouldSuspend(node: Extract<StoryNode, { type: 'suspend' }>) {
-      const stop = !node.automatic || (content && !joined);
-      joined = false;
-      return stop;
-    },
-    shouldGate() {
-      const stop = grouping && decision;
-      grouping = false;
-      return stop;
-    },
-  };
+type PlannedList = StoryNode[] & { [decisions]?: Map<number, DecisionBoundary> };
+
+/** Boundaries live between planned siblings and never become author-supplied IR. */
+function mark(list: PlannedList, kind: keyof DecisionBoundary, at = list.length) {
+  const positions = (list[decisions] ??= new Map());
+  positions.set(at, { ...positions.get(at), [kind]: true });
+}
+
+export function decisionBoundaries(list: PlannedList) {
+  return list[decisions];
 }
 
 function whitespace(node: StoryNode) {
@@ -76,7 +23,7 @@ function whitespace(node: StoryNode) {
 
 function invisible(node: StoryNode): boolean {
   if (node.type === 'if') return node.yes.every(invisible) && node.no.every(invisible);
-  if (node.type === 'each') return node.children.every(invisible);
+  if (node.type === 'each' || node.type === 'block') return node.children.every(invisible);
   return (
     whitespace(node) ||
     node.type === 'effect' ||
@@ -92,7 +39,7 @@ function block(node: StoryNode) {
   if (node.type === 'content')
     return ['paragraph', 'heading', 'quote', 'list', 'code-block', 'rule', 'group'].includes(node.kind);
   if (node.type === 'if') return node.yes.some(block) || node.no.some(block);
-  if (node.type === 'each') return node.children.some(block);
+  if (node.type === 'each' || node.type === 'block') return node.children.some(block);
   return !['navigation', 'button', 'text', 'value', 'control', 'interaction', 'effect'].includes(node.type);
 }
 
@@ -120,7 +67,7 @@ function onlyDecisions(body: StoryNode[], intent: NavigationIntent): boolean {
     if (whitespace(node)) return true;
     if (node.type === 'navigation') return (node.intent === 'default' ? intent : node.intent) === 'decision';
     if (node.type === 'if') return onlyDecisions(node.yes, intent) && onlyDecisions(node.no, intent);
-    if (node.type === 'each' || (node.type === 'content' && node.kind === 'paragraph'))
+    if (node.type === 'each' || node.type === 'block' || (node.type === 'content' && node.kind === 'paragraph'))
       return onlyDecisions(node.children, intent);
     return false;
   });
@@ -136,7 +83,7 @@ function optionPaths(body: StoryNode[], intent: NavigationIntent) {
       if (node.type === 'if') {
         const yes = scan(node.yes, option);
         option = scan(node.no, option) || yes;
-      } else if (node.type === 'each') option = scan(node.children, option) || option;
+      } else if (node.type === 'each' || node.type === 'block') option = scan(node.children, option) || option;
       else option = onlyDecisions([node], intent);
       if (option) paths.add(node);
     }
@@ -147,6 +94,7 @@ function optionPaths(body: StoryNode[], intent: NavigationIntent) {
 }
 
 function role(nodes: StoryNode[], flow: ResolvedFlow): ReadingRole {
+  if (nodes.length === 1 && nodes[0].type === 'select') return 'attached';
   if (flow.segmentation !== 'narrative') return 'unit';
   const first = nodes[0];
   const children = first.type === 'content' && first.kind === 'paragraph' ? first.children : nodes;
@@ -184,8 +132,9 @@ function withOptionTail(node: StoryNode, intent: NavigationIntent): StoryNode | 
   if (boundary === -1) return;
   const options = children.slice(boundary + 1);
   if (!options.some((child) => !whitespace(child)) || !onlyDecisions(options, intent)) return;
-  const marker: StoryNode = { type: 'decision-gate', start: true, span: options[0].span };
-  return { ...node, children: [...children.slice(0, boundary + 1), marker, ...options] };
+  const planned = children.slice();
+  mark(planned, 'open', boundary + 1);
+  return { ...node, children: planned };
 }
 
 /**
@@ -193,9 +142,14 @@ function withOptionTail(node: StoryNode, intent: NavigationIntent): StoryNode | 
  * Put boundaries BEFORE a unit's effects and prefixes. Never add a trailing
  * suspension. Keep atomic containers intact, including explicit inner stops.
  */
-export function planFlow(body: StoryNode[], flow: ResolvedFlow, defaultIntent: NavigationIntent): StoryNode[] {
+export function planFlow(
+  body: StoryNode[],
+  flow: ResolvedFlow,
+  defaultIntent: NavigationIntent,
+  component = false,
+): StoryNode[] {
   const grouped = flow.decisions === 'grouped';
-  const automatic = flow.segmentation !== 'explicit';
+  const automatic = !component && flow.segmentation !== 'explicit';
   if (!automatic && !grouped) return body;
   const paths = grouped && optionPaths(body, defaultIntent);
   function sequence(source: StoryNode[], nested: boolean): StoryNode[] {
@@ -209,7 +163,7 @@ export function planFlow(body: StoryNode[], flow: ResolvedFlow, defaultIntent: N
 
     function gate() {
       if (!group) return;
-      output.push({ type: 'decision-gate', span: group.span });
+      mark(output, 'close');
       group = undefined;
     }
 
@@ -244,13 +198,13 @@ export function planFlow(body: StoryNode[], flow: ResolvedFlow, defaultIntent: N
       const first = content[0];
       if (grouped && onlyDecisions(content, defaultIntent)) {
         flush();
-        output.push({ type: 'decision-gate', start: true, span: first.span });
+        mark(output, 'open');
         output.push(...nodes);
         group = first;
         hasPrevious = true;
         continue;
       }
-      const control = visible.length === 1 && (first.type === 'if' || first.type === 'each');
+      const control = visible.length === 1 && (first.type === 'if' || first.type === 'each' || first.type === 'block');
       if (first.type !== 'join' && !(control && paths && paths.has(first))) gate();
       if (first.type === 'suspend' || first.type === 'join') {
         flush();
@@ -283,6 +237,16 @@ export function planFlow(body: StoryNode[], flow: ResolvedFlow, defaultIntent: N
         if (tail) {
           output.push(tail);
           group = first;
+        } else if (
+          grouped &&
+          content.length === 1 &&
+          (first.type === 'call' || first.type === 'include' || first.type === 'invoke')
+        ) {
+          // Only the reached call can reveal whether a component actually offered
+          // a choice. Close the group before entering the next sibling's effects.
+          mark(output, 'open');
+          output.push(...nodes);
+          group = first;
         } else output.push(...nodes);
       }
       hasPrevious = true;
@@ -291,5 +255,5 @@ export function planFlow(body: StoryNode[], flow: ResolvedFlow, defaultIntent: N
     flush();
     return output;
   }
-  return sequence(body, false);
+  return sequence(body, component);
 }

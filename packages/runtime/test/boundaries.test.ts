@@ -114,7 +114,7 @@ test('a failed load does not consume enter lifecycle on a lazy story', () => {
   assert.equal(text(target.view), 'ready');
 });
 
-test('a failed transaction restores state and reports the restore trace', () => {
+test('a failed transaction retains the old state without publishing candidate traces', () => {
   const traces: string[] = [];
   const passage = definePassage({
     id: 'TransactionRollback',
@@ -140,7 +140,7 @@ test('a failed transaction restores state and reports the restore trace', () => 
     /transaction render failed/,
   );
   assert.deepEqual(instance.state, { fail: false });
-  assert.deepEqual(traces, ['render', 'restore']);
+  assert.deepEqual(traces, []);
 });
 
 test('a setup frame is replaced only after the complete load succeeds', () => {

@@ -101,7 +101,7 @@ test('reference browsing and restoration expose their mount context without fres
   );
 });
 
-test('compiled bodies see the draft before their first effect and commit only after observers succeed', () => {
+test('compiled bodies see the draft before their first effect and observer errors leave commits intact', () => {
   const s = new Story(compiled('@do $seen = $visits;\nFirst~>Second').story);
   const events: CommitEvent[] = [];
   s.beforeRouteEnter(({ state }) => {
@@ -129,10 +129,10 @@ test('compiled bodies see the draft before their first effect and commit only af
   });
   assert.deepEqual(
     events.map((e) => e.kind),
-    ['start', 'resume', 'action'],
+    ['start', 'resume', 'action', 'action'],
   );
   assert.equal(events[0].state.seen, 1);
-  assert.equal(s.state.fail, undefined);
+  assert.equal(s.state.fail, true);
 });
 
 test('entry exceptions roll back the draft, and a replaced action reports only the restore', () => {

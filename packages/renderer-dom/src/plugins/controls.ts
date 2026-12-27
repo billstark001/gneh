@@ -91,7 +91,7 @@ function checkboxControl(): DOMPlugin['rules'][number] {
         update(next, previous) {
           current = next;
           metadataBinding.update(next, previous);
-          input.checked = Boolean(next.attrs?.checked);
+          input.checked = Boolean(next.attrs?.value);
         },
         dispose() {
           input.removeEventListener('change', change);

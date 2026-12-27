@@ -126,7 +126,7 @@ test('a failed target rolls a compound decision and its inline action back toget
   assert.equal(s.canUndo, false);
 });
 
-test('loaded references must follow the URL policy even in the forward trail', () => {
+test('loaded references must follow the URL policy when visited', () => {
   const s = story(`:: Start
 [[? Note]]
 :: Note
@@ -136,8 +136,13 @@ Done`);
   const saved = s.save();
   const data = JSON.parse(saved);
   data.present.forward[0].props = { secret: true };
+  s.load(JSON.stringify(data));
+  const before = s.save();
+  assert.throws(() => s.forward(), { code: 'REFERENCE_PROPS' });
+  assert.equal(s.save(), before);
+  Object.assign(data.present, data.present.forward[0]);
   assert.throws(() => s.load(JSON.stringify(data)), { code: 'REFERENCE_PROPS' });
-  assert.equal(s.save(), saved);
+  assert.equal(s.save(), before);
 });
 
 test('an unrenderable undo checkpoint leaves the reading position and both stacks intact', () => {

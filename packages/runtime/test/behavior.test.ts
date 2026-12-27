@@ -19,7 +19,7 @@ test('projection preserves paragraphs, formatting, and text across nested inline
   assert.equal(text(current.view), 'b after');
 });
 
-test('incompatible reading plans reject saves before effects are skipped, pure projection changes are safe', () => {
+test('changed reading settings are accepted if the active wait can still be reached', () => {
   const source = `A
 ~>
 @do $x += 1
@@ -27,15 +27,16 @@ B $x`;
   const initial = { state: { x: 0 } };
   const a = story(source, 'inkdown', initial);
   const saved = a.save();
-  for (const options of [
-    { flow: { reading: 'continuous' } },
-    { flow: { segmentation: 'paragraph' } },
-    { navigation: wiki.navigation },
-  ]) {
+  const continuous = story(source, 'inkdown', { ...initial, flow: { reading: 'continuous' } });
+  const before = continuous.save();
+  assert.throws(() => continuous.load(saved), { code: 'SAVE_WAIT' });
+  assert.equal(continuous.save(), before);
+  for (const options of [{ flow: { segmentation: 'paragraph' } }, { navigation: wiki.navigation }]) {
     const s = story(source, 'inkdown', { ...options, ...initial });
-    const before = s.save();
-    assert.throws(() => s.load(saved), { code: 'SAVE_EXECUTION' });
-    assert.equal(s.save(), before);
+    s.load(saved);
+    assert.equal(text(s.view), 'A');
+    assert.equal(s.advance(), true);
+    assert.equal(s.state.x, 1);
   }
   const b = story(source, 'inkdown', { ...initial, flow: { projection: 'current' } });
   b.load(saved);
@@ -150,7 +151,7 @@ Done`;
   assert.throws(() => story(source, 'inkdown', wiki), { code: 'SETUP_SUSPEND' });
 });
 
-test('opposite branches have separate structural effect keys across a restore', () => {
+test('branches with entry effects preserve their decision across restores and repaints', () => {
   const { story: ir } = compiled(
     `@if ($flag) {
   @do $a += 1
@@ -165,7 +166,8 @@ test('opposite branches have separate structural effect keys across a restore', 
   const s = new Story(ir).start();
   s.load(s.save());
   s.mutate((state) => (state.flag = false));
-  assert.equal(s.state.b, 1);
+  assert.equal(s.state.b, 0);
+  assert.equal(text(s.view).trim(), 'A');
   s.mutate((state) => (state.flag = true));
   assert.equal(s.state.a, 1);
 });

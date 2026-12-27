@@ -5,29 +5,38 @@ import {
   safeKey,
   type FragmentContext,
   type PassageIR,
+  type ModuleIR,
+  type ImportIR,
   type Scope,
   type State,
   type View,
 } from '@gneh/core';
+import { bindModuleLayout } from '../story/layout.js';
 import { storyFlow } from '../story/behavior.js';
 import { defineIRFragment } from './interpreter.js';
-import type { ModuleBindingCell } from '../api-types.js';
+import { bindExport, bindImport } from './module-bindings.js';
+import { bindExecution, ExecutionStore } from '../story/execution.js';
+import { isRuntimeCallable } from './callable-runtime.js';
+import { isAuthoredCallable } from '../definitions/callable.js';
+import { definePassageSet } from '../definitions/passage-set.js';
+import type { ModuleBindingCell, PassageSet } from '../api-types.js';
 
 const unavailable = (facility: string): never => {
   throw new GnehError('PRIMARY_CONTEXT', `${facility} is unavailable in the primary initializer.`);
 };
 
-/** Evaluate a source module's headerless primary region exactly once per ESM instance. */
-export function initializeModule(
+/** Create the lexical parent shared by all passages in this module instance. */
+function initializePrimary(
   initializer: PassageIR | undefined,
-  bindings: Readonly<Record<string, unknown>> = {},
-  cells: Readonly<Record<string, ModuleBindingCell>> = {},
+  bindings: Scope,
+  cells: Readonly<Record<string, ModuleBindingCell>>,
 ): Scope {
-  const scope = lexicalScope(bindings as Scope);
+  const scope = lexicalScope(bindings);
   if (!initializer) {
     invariant(!Object.keys(cells).length, 'EXPORT_UNKNOWN', 'Cannot export a binding without a primary initializer.');
     return scope;
   }
+  const store = new ExecutionStore();
   const locals = new Map<string, unknown>();
   let steps = 0;
   const state = new Proxy(Object.create(null) as State, {
@@ -60,26 +69,27 @@ export function initializeModule(
     regionView: () => unavailable('Regions'),
     host: () => unavailable('Host operations'),
     invokeExtension: () => unavailable('Runtime extensions'),
-    local<T>(key: string, initialize: (ctx: FragmentContext) => T): T {
-      if (!locals.has(key)) locals.set(key, initialize(context));
+    local<T>(key: string, initialize: () => T): T {
+      if (!locals.has(key)) locals.set(key, initialize());
       return locals.get(key) as T;
     },
-    setLocal(key, value) {
-      locals.set(key, value);
-    },
-    continuation: () => unavailable('Continuations'),
-    setContinuation: () => unavailable('Continuations'),
-    deleteContinuation: () => unavailable('Continuations'),
+    resolvePassage: () => unavailable('Passage lookup'),
+    slot: () => unavailable('Persistent slots'),
+    setSlot: () => unavailable('Persistent slots'),
+    deleteSlot: () => unavailable('Persistent slots'),
     evaluate: () => unavailable('Declarative flows'),
     suspend: () => unavailable('Suspension'),
     effect(key, action) {
-      if (locals.has('effect:' + key)) return;
-      locals.set('effect:' + key, true);
+      if (store.effects.has(key)) return;
       action(context);
+      store.effects.add(key);
     },
+    resource: () => unavailable('Mount resources'),
+    afterCommit: () => unavailable('Commit'),
     onDispose: () => unavailable('Mount cleanup'),
     publish: () => unavailable('Story-global publication'),
   };
+  bindExecution(context, store);
   // Keep imported ESM bindings lazy. Generated source modules expose imports as
   // getters so a native fragment can refer back to the compiled PassageSet
   // without forcing an uninitialized binding during cyclic module evaluation.
@@ -91,21 +101,62 @@ export function initializeModule(
     'PRIMARY_OUTPUT',
     'Bare render output is not allowed in the primary initializer.',
   );
-  for (const [name, cell] of Object.entries(cells)) {
-    const key = safeKey(name);
-    invariant(Object.hasOwn(scope, key), 'EXPORT_UNKNOWN', `Primary binding is not definitely assigned: ${name}`);
-    const descriptor = Object.getOwnPropertyDescriptor(scope, key)!;
-    cell.set(scope[key]);
-    Object.defineProperty(scope, key, {
-      enumerable: true,
-      configurable: false,
-      get: cell.get,
-      set: descriptor.writable
-        ? cell.set
-        : () => {
-            throw new GnehError('E_ASSIGN', `Cannot assign to constant binding: ${name}`);
-          },
-    });
-  }
+  for (const [name, cell] of Object.entries(cells)) bindExport(scope, name, cell);
   return scope;
+}
+
+type Imports = Readonly<Record<string, unknown>>;
+
+function checkedImport(binding: ImportIR, value: unknown): unknown {
+  if (!binding.phase) return value;
+  const matches = (isAuthoredCallable(value) || isRuntimeCallable(value)) && value.phase === binding.phase;
+  const fragment =
+    binding.phase === 'view' &&
+    !!value &&
+    typeof value === 'object' &&
+    'kind' in value &&
+    value.kind === 'gneh.fragment' &&
+    'render' in value &&
+    typeof value.render === 'function';
+  invariant(
+    matches || fragment,
+    'MODULE_PHASE',
+    `Expected ${binding.phase} import ${binding.local} from ${binding.source}.`,
+  );
+  return value;
+}
+
+/** Inspect the complete data-mode linkage before executing any module initializer. */
+export function checkImports(module: ModuleIR, imports: Imports): void {
+  for (const binding of module.imports) {
+    const descriptor = Object.getOwnPropertyDescriptor(imports, binding.local);
+    invariant(descriptor, 'MODULE_IMPORT', `Missing import ${binding.local} from ${binding.source} in ${module.id}.`);
+    // Native ESM cycles require lazy getters. Validate those on first read.
+    if ('value' in descriptor) checkedImport(binding, descriptor.value);
+  }
+}
+
+/** The shared installation path for StoryIR and ESM. The caller supplies only local import slots. */
+export function instantiateModule(
+  module: ModuleIR,
+  imports: Imports = {},
+  cells: Readonly<Record<string, ModuleBindingCell>> = {},
+  /** Generated modules only. Reads a static ESM name without invoking a host accessor. */
+  readESM?: (name: string) => unknown,
+): PassageSet {
+  checkImports(module, imports);
+  const bindings: Scope = Object.create(null);
+  for (const binding of module.imports) {
+    const name = safeKey(binding.local);
+    bindImport(bindings, name, imports, () => checkedImport(binding, imports[name]), readESM);
+  }
+  const scope = initializePrimary(module.primary, bindings, cells);
+  const passages = module.passages.map((ir) => {
+    invariant(!Object.hasOwn(bindings, ir.id), 'MODULE_SHADOW', `Passage id shadows an import: ${ir.id}`);
+    return defineIRFragment(ir, { bindings: scope });
+  });
+  bindModuleLayout(passages, module);
+  const result = definePassageSet({ passages, setup: module.setup });
+  Object.assign(bindings, result);
+  return result;
 }

@@ -112,13 +112,10 @@ test('save/load and undo restore persistent state, not imperative region overrid
   assert.equal(s.state.hp, 3);
 });
 
-test('invalid save identity, props and prototype-bearing state are rejected', () => {
+test('invalid save JSON, props and prototype-bearing state are rejected', () => {
   const s = story('Hi');
   assert.throws(() => s.load('{'), /SAVE_JSON|Invalid save JSON/);
   const data = JSON.parse(s.save());
-  data.executionKey = 'not-this-story';
-  assert.throws(() => s.load(JSON.stringify(data)));
-  data.executionKey = JSON.parse(s.save()).executionKey;
   data.present.props = [];
   assert.throws(() => s.load(JSON.stringify(data)));
   data.present.props = {};
@@ -171,9 +168,9 @@ placeholder`,
       },
     },
   ).story;
-  data.passages[0].evaluation = 'reactive';
-  data.passages = data.passages.filter((p) => p.id !== 'Card');
-  const passages = definePassages(...data.passages.map(defineIRFragment), card);
+  data.modules[0].passages[0].evaluation = 'reactive';
+  data.modules[0].passages = data.modules[0].passages.filter((p) => p.id !== 'Card');
+  const passages = definePassages(...data.modules[0].passages.map(defineIRFragment), card);
   const s = new Story(passages, { entry: data.entry, state: data.state });
   assert.equal(text(s.view), 'AB');
   s.mutate((state) => (state.items = state.items.map((item) => ({ ...item, name: item.name + '2' }))));
@@ -246,8 +243,8 @@ test('native .mjs fragment ABI composes with parsed documents', () => {
 [[Go->Native]]
 :: Native
 Placeholder`);
-  result.story.passages = result.story.passages.filter((p) => p.id !== 'Native');
-  const passages = definePassages(...result.story.passages.map(defineIRFragment), native);
+  result.story.modules[0].passages = result.story.modules[0].passages.filter((p) => p.id !== 'Native');
+  const passages = definePassages(...result.story.modules[0].passages.map(defineIRFragment), native);
   const s = new Story(passages, { entry: result.story.entry, state: { count: 0 } });
   click(s, 'Go');
   click(s, 'Add');
@@ -259,7 +256,7 @@ test('random is deterministic, snapshotted, and forbidden during render', () => 
   const a = story(src, 'inkdown', { state: { roll: 0 }, seed: 3 }),
     b = story(src, 'inkdown', { state: { roll: 0 }, seed: 3 });
   assert.equal(a.state.roll, b.state.roll);
-  assert.throws(() => story('{{ random(1,2) }}'), /render|store|pure/i);
+  assert.throws(() => story('{{ random(1,2) }}'), { code: 'E_PURITY' });
   assert.throws(
     () => story('@do $roll = random(-9007199254740991, 9007199254740991)', 'inkdown', { state: { roll: 0 } }),
     /random range/i,

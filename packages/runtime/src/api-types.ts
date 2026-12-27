@@ -16,6 +16,8 @@ import type {
   ResumeCondition,
   RuntimeExtension,
   State,
+  Scalar,
+  View,
 } from '@gneh/core';
 import type { Story } from './story/story.js';
 import type { authoredCallableBrand, passageBrand, passageSetBrand } from './brands.js';
@@ -49,6 +51,27 @@ export interface PassageSetDefinition {
   setup?: readonly (Passage | string)[];
 }
 
+type ReadonlyJson = Scalar | readonly ReadonlyJson[] | { readonly [key: string]: ReadonlyJson };
+
+/** A value always receives read access, even within an action or a materialized block. */
+export interface ValueContext {
+  readonly phase: 'value';
+  readonly state: Readonly<Record<string, ReadonlyJson>>;
+}
+
+export type ActionContext = Pick<
+  FragmentContext,
+  'state' | 'random' | 'navigate' | 'host' | 'afterCommit' | 'slot' | 'setSlot' | 'deleteSlot'
+> & { readonly phase: 'effect' };
+
+export interface ViewContext extends Pick<FragmentContext, 'link' | 'include' | 'slot'> {
+  readonly phase: 'view';
+  readonly state: Readonly<Record<string, ReadonlyJson>>;
+  /** Evaluate caller-owned content lazily. Repeated insertions require distinct keys. */
+  children(key?: string | number): View[];
+  dispatch(action: (ctx: ActionContext) => void): void;
+}
+
 export interface AuthoredCallable<P extends CallablePhase = CallablePhase> {
   readonly kind: 'gneh.authored-callable';
   readonly phase: P;
@@ -80,7 +103,12 @@ export interface Snapshot extends ReadingPosition {
 export interface ContinuationSnapshot {
   fragment: string;
   passed: string[];
-  locals: Record<string, Json>;
+  /** Informational layout at capture time. Restoration checks the reached instructions. */
+  layout?: string;
+  effects: string[];
+  slots: State;
+  internal: State;
+  pending?: PendingWait;
   scopes: Record<string, State>;
 }
 
@@ -90,11 +118,16 @@ export interface SaveData {
   storyId?: string;
   /** Resolved application save schema version. */
   saveVersion: number;
-  /** Execution compatibility key derived from passage IDs and reading plans. */
-  executionKey: string;
+  /** Informational reading settings and setup layout at capture time. */
+  executionKey?: string;
   present: Snapshot;
   past: Snapshot[];
   future: Snapshot[];
+}
+
+export interface LoadOptions {
+  /** Synchronously edit a private save draft once when loading an older version of this work. */
+  upgrade?: (draft: SaveData, oldVersion: number, newVersion: number) => void;
 }
 
 export interface TraceEvent {
@@ -114,6 +147,7 @@ export interface RouteEnterEvent {
 }
 
 export type CommitKind =
+  | 'presentation'
   | CheckpointKind
   | 'start'
   | 'reset'
@@ -125,6 +159,10 @@ export type CommitKind =
   | 'forward';
 
 export interface CommitEvent {
+  readonly sequence: number;
+  readonly routes: readonly string[];
+  readonly input?: string;
+  readonly checkpoint: boolean;
   readonly kind: CommitKind;
   readonly current: string;
   readonly reference: boolean;
@@ -158,6 +196,8 @@ export interface WorkDefinition {
 }
 
 export interface StoryOptions extends Behavior {
+  /** Initialize the world on start and reset, never during reconstruction. */
+  initialize?: (state: State) => void;
   /** Application identity shared by every entry point of this work. */
   work?: WorkDefinition;
   /** Initial passage id; required when a PassageSet has no unique `[start]` passage. */
@@ -168,6 +208,8 @@ export interface StoryOptions extends Behavior {
   live?: boolean;
   /** Evaluation steps allowed per transaction or render pass. Defaults to 100,000. */
   maxSteps?: number;
+  /** Explicit data-mode imports keyed by module ID, then by the local import name. */
+  imports?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   /** Trusted application values and Fragment bindings exposed to portable expressions. */
   bindings?: Record<string, unknown>;
   /** Phase-declared implementations for `invoke` nodes required by compiled story IR. */
@@ -184,7 +226,16 @@ export interface StoryOptions extends Behavior {
   host?: (operation: string, args: readonly unknown[], story: Story, tx?: Transaction) => unknown;
 }
 
+export interface PendingWait {
+  key: string;
+  resume: ResumeCondition;
+  deadline?: number;
+  remaining?: number;
+}
+
 export interface ActiveSuspension {
+  /** Unforgeable, specific to the current activation, never persisted. */
+  readonly token: symbol;
   readonly key: string;
   readonly fragment: string;
   readonly instanceId: string;

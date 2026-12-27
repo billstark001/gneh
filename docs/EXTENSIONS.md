@@ -66,10 +66,46 @@ const story = new Story(result.story, {
 
 The compiler emits `RUNTIME_EXTENSION_UNDECLARED` when an invocation has no declared ID. The runtime separately rejects missing implementations and phase mismatches. This makes builds auditable without coupling the parser or core IR to DOM behavior.
 
+## Calling JavaScript from a story
+
+Use a plain synchronous JavaScript function for pure computation. The callable helpers in `@gneh/runtime` supply a phase-specific first argument when the function also needs Story facilities. Import these names from a source module or supply them through `StoryOptions.bindings`.
+
+```ts
+import { v } from '@gneh/core';
+import { defineAction, defineValue, defineView } from '@gneh/runtime';
+
+export const price = defineValue((ctx, count: number) => Number(ctx.state.rate) * count);
+export const Card = defineView((ctx, title: string) => v.group(v.p(title), ...ctx.children()));
+export const buy = defineAction((ctx, count: number) => {
+  ctx.state.stock = Number(ctx.state.stock) - count;
+});
+```
+
+```inkdown
+@Card("Order") {
+  Cost {{ price(2) }}
+  [[Buy => buy(2)]]
+}
+```
+
+| Declaration | Context | Contract |
+| --- | --- | --- |
+| `defineValue` | `ValueContext` | Read-only state and arguments, including inside assignments and materialized output. Returns a synchronous value. |
+| `defineView` | `ViewContext` | Read-only state and arguments, `slot`, `link`, `include`, `children` and `dispatch`. Returns a View, scalar, View array or declarative Flow. |
+| `defineAction` | `ActionContext` | Changes the current transaction's state and slots, with `random`, `navigate`, `host` and `afterCommit`. |
+
+`ctx.children()` inserts the body lazily in the caller's lexical scope, just like Inkdown `@children`. Skipping the call skips the body. For multiple insertions, give each one a stable key such as `ctx.children('left')` and `ctx.children('right')`. A duplicate key fails with `DUPLICATE_KEY`. Invoke it during rendering. For a later button handler use `ctx.dispatch(action => { ... })`, which receives an `ActionContext` for that action.
+
+If displaying a JS view can run a one-shot effect, declare it with `defineView(ctx => ctx.include(Prize), { entryEffects: true })`. For example, `Prize.enter` might award coins. The containing story condition or loop keeps its initial decision so a repaint cannot grant another reward. This flag only affects planning. It grants no write access to the view. Leave it off for a button whose action runs on click.
+
+The runtime rejects calls in the wrong phase and reports `ASYNC_RESULT` for thenable results. Use a task suspension to await a host result. These boundaries control which Story capabilities a callable receives. JavaScript modules remain trusted application code.
+
 ## Source-defined callables and host extensions
 
-Inkdown `@action`/`@view`, Sugarcast `<<widget>>`, and portable Karlowe `(macro:)` values lower to the shared phase-typed callable IR. These are story declarations, not extension registration APIs: they receive lexical or story capture according to their dialect, but no `MacroContext`, DOM output, or JavaScript callback. `Macro.add`, arbitrary Harlowe macro protocols, and new executable host behavior still use the explicit `invoke`/`RuntimeExtension` boundary instead of creating a second privileged runtime. Scripts, DOM queries, and runtime code injection remain outside the portable profiles.
+A callable reads slots on the containing Fragment. Two actions and a view in the same mount can share a slot by name. For independent state in repeated components, include a keyed Fragment. A JS view's include keys are local to that call site. Keep names stable when the order of repeated items changes.
 
-The story ABI remains version 1. It was never a production ABI, so the old registry option and type names are removed rather than retained as aliases.
+Inkdown `@action` and `@view`, Sugarcast `<<widget>>`, and portable Karlowe `(macro:)` values lower to the shared `CallableIR` union. Its `phase` selects an effect list, a story node list, or a value body containing local effects and a result expression. Each declaration identifies its capture policy. Lexical callables keep the defining environment for the lifetime of the instance. A story reference stores the passage ID, declaration ID and explicit JSON captures. Installed code supplies the body after load.
+
+Unknown dialect macros require explicit `invoke` IR and a matching `RuntimeExtension`. Scripts, DOM queries, runtime code injection, and SugarCube's `MacroContext` remain outside the portable profiles.
 
 For DOM-specific results, keep the runtime extension renderer-neutral and return an `extension:<name>` View, then install the matching application-owned extension renderer. The complete story-to-DOM bridge is shown in [DOM behavior and host integration](DOM_BEHAVIORS.md).

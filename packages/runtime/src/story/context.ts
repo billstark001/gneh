@@ -1,7 +1,10 @@
+import { offer } from './inputs.js';
+import { bindExecution, deferredDraw } from './execution.js';
 /* oxlint-disable max-lines -- the complete FragmentContext contract stays in one implementation. */
 import {
-  assertJson,
+  assertSync,
   cloneState,
+  flattenScope,
   invariant,
   normalizeView,
   safeKey,
@@ -35,8 +38,11 @@ export interface ContextRuntimeHooks {
   readonly wikify: ((source: string, dialect?: Dialect) => Fragment) | undefined;
   state(phase: EvaluationPhase): State;
   restoring(): boolean;
+  deferEntry(frame: Frame, key: string): boolean;
   suspended(): boolean;
-  bindings(): Record<string, unknown>;
+  bindings(): { host?: Record<string, unknown>; published: ReadonlyMap<string, unknown> };
+  resolvePassage(id: string): AnyFragment;
+  transaction(): import('../api-types.js').Transaction | undefined;
   step(): void;
   random(min: number, max: number): number;
   navigate(target: string | AnyFragment, props: FragmentProps, frame: Frame, phase: EvaluationPhase): void;
@@ -44,11 +50,11 @@ export interface ContextRuntimeHooks {
   installSuspension(
     frame: Frame,
     key: string,
-    resume: ResumeCondition,
+    resume: ResumeCondition | (() => ResumeCondition),
     accept?: (value: Json | undefined, context: FragmentContext) => void,
     reading?: 'boundary' | 'end',
   ): boolean;
-  dispatch(action: () => void): void;
+  dispatch(action: () => void, kind: 'action' | 'decision'): void;
   include(target: string | AnyFragment, props: object, frame: Frame, key: string): View[];
   updateRegion(frame: Frame, name: string, update: () => void): void;
   publish(name: string, value: unknown): void;
@@ -56,17 +62,28 @@ export interface ContextRuntimeHooks {
   runtimeExtension(id: string): RuntimeExtension | undefined;
 }
 
+const initialize = Symbol('initialize');
+
 class FragmentContextImpl implements FragmentContext {
   readonly #hooks: ContextRuntimeHooks;
   readonly #frame: Frame;
   readonly #phase: EvaluationPhase;
   readonly #state: State;
   readonly #restoring: boolean;
+  readonly #tx: import('../api-types.js').Transaction | undefined;
   #includes = 0;
 
   constructor(hooks: ContextRuntimeHooks, frame: Frame, phase: EvaluationPhase) {
+    bindExecution(this, frame.execution);
+    if (phase === 'render') {
+      frame.execution.random = (min, max, address) => {
+        if (hooks.deferEntry(frame, 'draw:' + address)) throw deferredDraw;
+        return this.#derive('enter').random(min, max);
+      };
+    }
     this.#hooks = hooks;
     this.#frame = frame;
+    this.#tx = hooks.transaction();
     this.#phase = phase;
     this.#state = hooks.state(phase);
     this.#restoring = hooks.restoring();
@@ -86,20 +103,26 @@ class FragmentContextImpl implements FragmentContext {
     intent: NavigationIntent | 'default' = 'default',
   ): View {
     const children = normalizeView(label);
+    const offered = cloneState(props);
     if ((intent === 'default' ? this.defaultIntent : intent) === 'reference') {
       const id = this.#hooks.referenceId(target, this.#frame);
-      const href = this.#hooks.href(id, props);
+      const href = this.#hooks.href(id, offered);
       return {
         kind: 'reference',
         attrs: { target: id, href },
         children,
-        activate: () => {
+        activate: offer(offered, () => {
           this.#alive();
-          this.#hooks.reference(id, props);
-        },
+          this.#hooks.reference(id, offered);
+        }),
       };
     }
-    return { kind: 'choice', attrs: { target }, children, activate: () => this.navigate(target, props) };
+    return {
+      kind: 'choice',
+      attrs: { target },
+      children,
+      activate: offer(offered, () => this.navigate(target, offered)),
+    };
   }
 
   get live(): boolean {
@@ -130,7 +153,7 @@ class FragmentContextImpl implements FragmentContext {
     return this.#hooks.wikify;
   }
 
-  #derive(phase: EvaluationPhase): FragmentContext {
+  #derive(phase: EvaluationPhase): FragmentContextImpl {
     return new FragmentContextImpl(this.#hooks, this.#frame, phase);
   }
 
@@ -145,22 +168,26 @@ class FragmentContextImpl implements FragmentContext {
   }
 
   get bindings() {
-    const linked: Record<string, unknown> = {};
-    const chain: Readonly<Record<string, unknown>>[] = [];
-    for (
-      let current = this.#frame.fragment.bindings;
-      current && current !== Object.prototype;
-      current = Object.getPrototypeOf(current) as Readonly<Record<string, unknown>> | undefined
-    )
-      chain.push(current);
-    for (let index = chain.length - 1; index >= 0; index--)
-      for (const key of Object.keys(chain[index])) linked[key] = chain[index][key];
-    return {
-      ...linked,
-      ...this.#hooks.bindings(),
+    const bindings = this.#frame.fragment.bindings;
+    const linked = bindings ? flattenScope(bindings) : (Object.create(null) as Record<string, unknown>);
+    const { host, published } = this.#hooks.bindings();
+    // Forward getters to their original receiver, without reading unrelated host capabilities.
+    if (host) {
+      for (const name of Object.keys(host)) {
+        const descriptor = Object.getOwnPropertyDescriptor(host, name)!;
+        Object.defineProperty(linked, name, {
+          enumerable: true,
+          configurable: true,
+          ...('value' in descriptor ? { value: descriptor.value, writable: true } : { get: () => host[name] }),
+        });
+      }
+    }
+    const overrides = {
+      ...Object.fromEntries(published),
       navigate: (id: string, props?: FragmentProps) => this.navigate(id, props),
       host: (operation: string, ...args: unknown[]) => this.host(operation, args),
     };
+    return Object.defineProperties(linked, Object.getOwnPropertyDescriptors(overrides));
   }
 
   get suspended(): boolean {
@@ -172,7 +199,7 @@ class FragmentContextImpl implements FragmentContext {
   }
 
   random(min: number, max: number): number {
-    invariant(this.#phase !== 'render', 'E_PURITY', 'Randomness must be stored during enter/actions.');
+    this.#writing();
     invariant(
       Number.isSafeInteger(min) && Number.isSafeInteger(max) && max >= min && Number.isSafeInteger(max - min + 1),
       'E_RANDOM',
@@ -182,84 +209,115 @@ class FragmentContextImpl implements FragmentContext {
   }
 
   navigate(target: string | AnyFragment, props: FragmentProps = {}): void {
-    this.#alive();
+    if (this.#phase === 'render') this.#alive();
+    else this.#writing();
     this.#hooks.navigate(target, props, this.#frame, this.#phase);
   }
 
   mutate(fn: (state: State) => void): void {
-    this.#alive();
+    if (this.#phase === 'render') this.#alive();
+    else this.#writing();
     this.#hooks.mutate(fn);
   }
 
-  local<T>(key: string, initialize: (context: FragmentContext) => T): T {
+  #evaluating(): void {
     this.#alive();
-    if (this.#frame.locals.has(key)) return this.#frame.locals.get(key) as T;
-    const value = initialize(this.#derive('enter'));
-    const restored = this.#frame.restoredScopes.get(key);
-    if (restored && value && typeof value === 'object' && !Array.isArray(value)) {
-      Object.defineProperties(value as object, Object.getOwnPropertyDescriptors(cloneState(restored)));
-      this.#frame.restoredScopes.delete(key);
-    }
-    this.#frame.locals.set(key, value);
-    return value;
+    invariant(this.#tx && this.#tx === this.#hooks.transaction(), 'TRANSACTION_CLOSED', 'This transaction has closed.');
   }
 
-  setLocal<T>(key: string, value: T): void {
-    this.#alive();
-    this.#frame.locals.set(key, value);
+  #writing(): void {
+    this.#evaluating();
+    invariant(this.#phase === 'enter' || this.#phase === 'action', 'E_PURITY', 'Writes require an effect or action.');
   }
 
-  continuation<T extends Json>(key: string, initialize: (context: FragmentContext) => T): T {
+  afterCommit(job: () => void): void {
+    this.#writing();
+    this.#tx!.afterCommit(job);
+  }
+
+  resolvePassage(id: string): AnyFragment {
+    return this.#hooks.resolvePassage(id);
+  }
+
+  local<T>(key: string, initialize: () => T): T {
     this.#alive();
+    if (!this.#frame.locals.has(key)) this.#frame.locals.set(key, initialize());
+    return this.#frame.locals.get(key) as T;
+  }
+
+  slot<T extends Json>(key: string, initialize: () => T): T {
+    this.#evaluating();
+    return this.#frame.execution.read(key, initialize);
+  }
+
+  setSlot(key: string, value: Json): void {
+    this.#writing();
     safeKey(key);
-    const storageKey = `continuation:${key}`;
-    if (this.#frame.locals.has(storageKey)) return this.#frame.locals.get(storageKey) as T;
-    const value = initialize(this.#derive('enter'));
-    assertJson(value);
-    const cloned = cloneState(value);
-    this.#frame.locals.set(storageKey, cloned);
-    return cloned;
+    this.#frame.execution.slots.set(key, cloneState(value));
   }
 
-  setContinuation<T extends Json>(key: string, value: T): void {
-    this.#alive();
-    safeKey(key);
-    assertJson(value);
-    this.#frame.locals.set(`continuation:${key}`, cloneState(value));
-  }
-
-  deleteContinuation(key: string): void {
-    this.#alive();
-    safeKey(key);
-    this.#frame.locals.delete(`continuation:${key}`);
+  deleteSlot(key: string): void {
+    this.#writing();
+    this.#frame.execution.slots.delete(key);
   }
 
   evaluate(input: RenderInput, key = 'nested') {
-    this.#alive();
+    this.#evaluating();
     return evaluateRenderInput(this, input, `${this.#frame.key}/${key}`);
   }
 
   suspend(
     key: string,
-    resume: ResumeCondition = { type: 'manual' },
+    resume: ResumeCondition | (() => ResumeCondition) = { type: 'manual' },
     accept?: (value: Json | undefined, context: FragmentContext) => void,
     reading?: 'boundary' | 'end',
   ): boolean {
-    this.#alive();
+    this.#evaluating();
     return this.#hooks.installSuspension(this.#frame, key, resume, accept, reading);
   }
 
+  resource(key: string, install: () => void | (() => void)): void {
+    this.#evaluating();
+    const frame = this.#frame;
+    const { resources } = frame.execution;
+    if (resources.has(key)) return;
+    resources.add(key);
+    this.#tx!.afterCommit(() => {
+      if (!frame.alive) return;
+      try {
+        const cleanup = assertSync(install());
+        if (cleanup) frame.cleanups.add(cleanup);
+      } catch (error) {
+        resources.delete(key);
+        throw error;
+      }
+    });
+  }
+
   effect(key: string, action: (context: FragmentContext) => void): void {
-    this.#alive();
-    if (this.#frame.locals.has('effect:' + key)) return;
-    this.#frame.locals.set('effect:' + key, true);
-    if (!this.#hooks.restoring()) action(this.#derive('enter'));
+    this[initialize](key, action, false);
+  }
+
+  [initialize](key: string, action: (context: FragmentContext) => void, local: boolean): void {
+    this.#evaluating();
+    const { effects } = this.#frame.execution;
+    if (effects.has(key)) return;
+    // Restoring a position can expose a previously unreachable instruction. A
+    // required wait keeps repaint, continuous reading and reloading from running it.
+    if (!local && this.#hooks.deferEntry(this.#frame, 'effect:' + key)) return;
+    const ctx = this.#derive('enter');
+    ctx.#writing();
+    assertSync(action(ctx));
+    effects.add(key);
+    // A newly reached effect can change reads and offers earlier in this same pass.
+    // Mark it complete before asking the Story to settle the projection again.
+    this.#frame.execution.invalidate();
   }
 
   host(operation: string, args: unknown[] = []): unknown {
     this.#alive();
     invariant(this.#hooks.host, 'HOST_CAPABILITY', `Host operation is unavailable: ${operation}`);
-    return this.#hooks.host(operation, args, this.#phase);
+    return assertSync(this.#hooks.host(operation, args, this.#phase));
   }
 
   invokeExtension(
@@ -282,17 +340,19 @@ class FragmentContextImpl implements FragmentContext {
       'RUNTIME_EXTENSION_PHASE',
       `Runtime extension ${id} does not support ${extensionPhase}.`,
     );
-    return normalizeView(extension.invoke({ id, phase: extensionPhase, args, context: this, children }) ?? undefined);
+    return normalizeView(
+      assertSync(extension.invoke({ id, phase: extensionPhase, args, context: this, children })) ?? undefined,
+    );
   }
 
-  dispatch(action: (context: FragmentContext) => void): void {
+  dispatch(action: (context: FragmentContext) => void, kind: 'action' | 'decision' = 'action'): void {
     this.#alive();
     invariant(this.#hooks.live, 'CAPABILITY_LIVE', 'This context does not allow live actions.');
-    this.#hooks.dispatch(() => action(this.#derive('action')));
+    this.#hooks.dispatch(() => assertSync(action(this.#derive('action'))), kind);
   }
 
   include(target: string | AnyFragment, props: object = {}, key?: string): View[] {
-    this.#alive();
+    this.#evaluating();
     key ??= `call${this.#includes++}`;
     return this.#hooks.include(target, props, this.#frame, key);
   }
@@ -326,34 +386,29 @@ class FragmentContextImpl implements FragmentContext {
   }
 
   regionView(name: string, fallback: () => View[]): View {
+    this.#evaluating();
     safeKey(name);
     this.#frame.declaredRegions.add(name);
-    const override = this.#frame.regions.get(name);
-    let children = override?.replace ? [] : fallback();
-    const renderItems = (items: (ViewInput | AnyFragment)[], side: string) =>
-      items.flatMap((content, index) =>
-        typeof content === 'object' &&
-        content !== null &&
-        !Array.isArray(content) &&
-        'kind' in content &&
-        content.kind === 'gneh.fragment'
-          ? this.include(content as AnyFragment, {}, `region:${name}:${side}:${index}`)
-          : normalizeView(content as ViewInput),
-      );
-    if (override)
-      children = renderItems(override.before, 'before').concat(children, renderItems(override.after, 'after'));
+    const children = this.#frame.execution.region(this, name, fallback);
     return { kind: 'region', key: `${this.#frame.id}/region:${name}`, attrs: { name }, children };
   }
 
   publish(name: string, value: unknown): void {
-    this.#alive();
+    this.#evaluating();
     this.#hooks.publish(name, value);
   }
 
   onDispose(cleanup: () => void): void {
     invariant(this.#phase === 'enter', 'LIFECYCLE_PHASE', 'Register disposal during enter(), not during render().');
+    this.#writing();
     this.#frame.cleanups.add(cleanup);
   }
+}
+
+/** Only interpreter-owned local bindings may be established while reconstructing a position. */
+export function initializeLocal(ctx: FragmentContext, key: string, bind: (context: FragmentContext) => void): void {
+  if (ctx instanceof FragmentContextImpl) ctx[initialize](key, bind, true);
+  else ctx.effect(key, bind);
 }
 
 export function createFragmentContext(

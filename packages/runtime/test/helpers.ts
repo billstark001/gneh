@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import type { View } from '../../core/dist/index.js';
 import { compileSource } from '../../compiler/dist/index.js';
 import { karlowe } from '../../karlowe/dist/index.js';
 import { sugarcast } from '../../sugarcast/dist/index.js';
@@ -30,7 +31,7 @@ export function text(nodes: Array<{ text?: string; children?: any[] }>): string 
   return nodes.map((node) => (node.text ?? '') + text(node.children ?? [])).join('');
 }
 
-function all(nodes: Array<{ children?: any[] }>): any[] {
+function all(nodes: View[]): View[] {
   return nodes.flatMap((node) => [node, ...all(node.children ?? [])]);
 }
 
@@ -40,6 +41,10 @@ export function click(instance: Story, label: string): void {
       ['button', 'choice', 'reference'].includes(candidate.kind) &&
       (candidate.text ?? text(candidate.children ?? [])) === label,
   );
-  assert.ok(node, `Missing interactive node: ${label}`);
+  assert.ok(node?.activate, `Missing interactive node: ${label}`);
   node.activate();
+}
+
+export function find(nodes: View[], kind: View['kind']): View | undefined {
+  return all(nodes).find((node) => node.kind === kind);
 }

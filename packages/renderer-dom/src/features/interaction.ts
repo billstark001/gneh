@@ -60,8 +60,9 @@ export function buttonTypeFeature(): ElementFeature {
     attach(element) {
       const button = element as HTMLButtonElement;
       return {
-        update() {
+        update(view) {
           button.type = 'button';
+          button.disabled = view.attrs?.disabled === true;
         },
       };
     },

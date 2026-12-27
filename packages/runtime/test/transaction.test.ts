@@ -67,7 +67,7 @@ test('entry, nested dispatch and redirect share one queue per operation with clo
   assert.equal(new Set(handles.slice(1)).size, 1);
 });
 
-test('script save captures a value at the call and publishes only after listeners and traces', () => {
+test('script saves capture the committed position even if observers throw', () => {
   const source = `
     @action take {
       @do $count += 1;
@@ -85,8 +85,8 @@ test('script save captures a value at the call and publishes only after listener
     host(_, args, current, tx) {
       assert.ok(tx);
       last = tx;
-      const snapshot = current.save();
-      tx.afterCommit(() => results.push(JSON.parse(snapshot).present.state.count));
+      assert.throws(() => current.save(), { code: 'SAVE_PHASE' });
+      tx.afterCommit(() => results.push(JSON.parse(current.save()).present.state.count));
     },
     onTrace(event) {
       if (fail === 'trace' && event.type === 'action') throw new Error('trace failed');
@@ -97,14 +97,13 @@ test('script save captures a value at the call and publishes only after listener
   });
   for (fail of ['listener', 'trace']) {
     assert.throws(() => click(s, 'Take'), new RegExp(fail + ' failed'));
-    assert.deepEqual(results, []);
-    assert.equal(s.state.count, 0);
+    assert.equal(s.state.count, results.length * 2);
     assert.throws(() => last!.afterCommit(() => {}), { code: 'TRANSACTION_CLOSED' });
   }
   fail = '';
   click(s, 'Take');
-  assert.deepEqual(results, [1]);
-  assert.equal(s.state.count, 2);
+  assert.deepEqual(results, [2, 4, 6]);
+  assert.equal(s.state.count, 6);
 });
 
 test('an undo, load or reset initiated in an action owns the commit and cancels the old queue', () => {
@@ -166,10 +165,10 @@ test('a destination reset drops the initiating queue, including on an outer fail
     entry: 'A',
     host(operation, _, current, tx) {
       tx!.afterCommit(() => log.push(operation));
-      if (operation === 'reset') current.reset();
-    },
-    onTrace(event) {
-      if (fail && event.type === 'navigate') throw new Error('outer failed');
+      if (operation === 'reset') {
+        current.reset();
+        if (fail) throw new Error('outer failed');
+      }
     },
   }).start();
   log.length = 0;

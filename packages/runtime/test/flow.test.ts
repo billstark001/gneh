@@ -39,7 +39,7 @@ test('continuations save every JSON temporary and restore an injected IR suspens
   @let _b = 2;
 }
 {{ _a }}`);
-  const ir = result.story.passages[0];
+  const ir = result.story.modules[0].passages[0];
   ir.body.splice(1, 0, {
     type: 'suspend',
     id: 'middle',
@@ -64,7 +64,7 @@ test('continuations save every JSON temporary and restore an injected IR suspens
 
 test('current projection splits an IR suspension nested inside content', () => {
   const result = compiled('A{{ $middle }}B', 'inkdown', { state: { middle: 'X' } });
-  const ir = result.story.passages[0];
+  const ir = result.story.modules[0].passages[0];
   const paragraph = ir.body.find((node) => node.type === 'content');
   assert.equal(paragraph?.type, 'content');
   paragraph.children.splice(1, 0, {
@@ -167,7 +167,7 @@ test('completed handwritten loops keep the reading position and honor new requir
   restored.mutate((state) => state.items.push('task'));
   assert.equal(text(restored.view), 'Fetching');
   assert.equal(restored.advance(), false);
-  assert.equal(restored.completeTask('load'), true);
+  assert.equal(restored.completeTask(restored.suspension!.token), true);
   assert.equal(text(restored.view), 'Tail');
 });
 
@@ -175,7 +175,7 @@ test('an IR suspension inside a keyed each resumes the snapshotted iteration', (
   const result = compiled(`@each (item of $items; key item.id) {
 {{ item.name }}
 }`);
-  const ir = result.story.passages[0];
+  const ir = result.story.modules[0].passages[0];
   const loop = ir.body.find((node) => node.type === 'each');
   assert.equal(loop?.type, 'each');
   loop.children.push({
@@ -226,12 +226,12 @@ test('signal, timer and task suspensions resume only through their matching API'
   assert.equal(s.signal('ready', 8), false);
   assert.equal(s.signal('ready', 7), true);
   assert.equal(text(s.view), 'AB');
-  assert.equal(s.tick(149), false);
+  assert.equal(s.tick(s.suspension!.token, 149), false);
   now = 150;
-  assert.equal(s.tick(), true);
+  assert.equal(s.tick(s.suspension!.token), true);
   assert.equal(text(s.view), 'ABC');
-  assert.equal(s.completeTask('other'), false);
-  assert.equal(s.completeTask('fetch', { ok: true }), true);
+  assert.equal(s.completeTask(Symbol('other')), false);
+  assert.equal(s.completeTask(s.suspension!.token, { ok: true }), true);
   assert.equal(text(s.view), 'ABCD');
 });
 

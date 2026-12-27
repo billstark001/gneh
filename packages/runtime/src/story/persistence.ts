@@ -1,39 +1,35 @@
-import { ABI_VERSION, GnehError, assertJson, cloneState, invariant, type Json, type State } from '@gneh/core';
-import type { ReadingPosition, ContinuationSnapshot, SaveData, Snapshot, WorkDefinition } from '../api-types.js';
+import { ABI_VERSION, GnehError, assertJson, assertSync, cloneState, invariant, type AnyFragment } from '@gneh/core';
+import type {
+  ReadingPosition,
+  ContinuationSnapshot,
+  LoadOptions,
+  SaveData,
+  Snapshot,
+  WorkDefinition,
+} from '../api-types.js';
 import type { Frame } from './frames.js';
 
-export function serializeContinuation(frame: Frame): ContinuationSnapshot | undefined {
-  const locals: Record<string, Json> = Object.create(null) as Record<string, Json>;
-  // An inactive branch can retain slots that have not been mounted since load.
-  const scopes = Object.fromEntries(frame.restoredScopes);
-  for (const [key, value] of frame.locals) {
-    if (key.startsWith('scope:') && value && typeof value === 'object' && !Array.isArray(value)) {
-      const slots: State = Object.create(null) as State;
-      for (const [name, slot] of Object.entries(value)) {
-        if (name.startsWith('__') || slot === undefined) continue;
-        try {
-          assertJson(slot);
-          slots[name] = cloneState(slot);
-        } catch (error) {
-          if (slot && typeof slot === 'object' && 'kind' in slot && slot.kind === 'gneh.callable') continue;
-          if (name.startsWith('_')) throw error;
-        }
-      }
-      scopes[key] = slots;
-      continue;
-    }
-    try {
-      assertJson(value);
-      locals[key] = cloneState(value);
-    } catch {
-      // Native handles and other transient implementation values are reconstructed.
-    }
-  }
-  if (!frame.passed.size && !Object.keys(locals).length && !Object.keys(scopes).length) return;
-  return { fragment: frame.fragment.id, passed: [...frame.passed], locals, scopes };
+import { validateCallableReference } from '../compiler/callable-reference.js';
+import { validateWait, type ReadingClock } from './wait.js';
+
+function validateReferences(value: unknown, resolve: (id: string) => AnyFragment): void {
+  if (!value || typeof value !== 'object') return;
+  validateCallableReference(value, resolve);
+  for (const child of Object.values(value)) validateReferences(child, resolve);
 }
 
-function validatePosition(value: ReadingPosition, resolve: (id: string) => unknown): void {
+export function serializeContinuation(frame: Frame, layout: string, clock: ReadingClock): ContinuationSnapshot {
+  return {
+    fragment: frame.fragment.id,
+    layout,
+    passed: [...frame.passed],
+    ...frame.execution.serialize(),
+    ...(frame.pending ? { pending: clock.save(frame.pending) } : {}),
+  };
+}
+
+/** A position is checked when visited. A dormant trail may still name routes from an earlier release. */
+export function validatePosition(value: ReadingPosition, resolve: (id: string) => AnyFragment): void {
   invariant(value && typeof value === 'object', 'SAVE_SHAPE', 'Invalid save snapshot.');
   invariant(typeof value.current === 'string', 'SAVE_ROUTE', 'Saved route must be a string.');
   resolve(value.current);
@@ -71,10 +67,20 @@ function validatePosition(value: ReadingPosition, resolve: (id: string) => unkno
       'Invalid continuation frontier.',
     );
     invariant(
-      continuation.locals !== null && typeof continuation.locals === 'object' && !Array.isArray(continuation.locals),
+      Array.isArray(continuation.effects) && continuation.effects.every((k) => typeof k === 'string'),
       'SAVE_CONTINUATION',
-      'Continuation locals must be an object.',
+      'Invalid completed effects.',
     );
+    for (const data of [continuation.slots, continuation.internal])
+      invariant(
+        data && typeof data === 'object' && !Array.isArray(data),
+        'SAVE_CONTINUATION',
+        'Expected named JSON slots.',
+      );
+    if (continuation.pending !== undefined) {
+      validateWait(continuation.pending);
+      invariant(!continuation.passed.includes(continuation.pending.key), 'SAVE_WAIT', 'The wait was already passed.');
+    }
     invariant(
       continuation.scopes !== null && typeof continuation.scopes === 'object' && !Array.isArray(continuation.scopes),
       'SAVE_CONTINUATION',
@@ -88,13 +94,21 @@ function validatePosition(value: ReadingPosition, resolve: (id: string) => unkno
       );
   }
   assertJson(value.continuations);
+  validateReferences(value.props, resolve);
+  validateReferences(value.continuations, resolve);
+  invariant(value.continuations.root, 'SAVE_CONTINUATION', 'Missing root execution frame.');
+  invariant(
+    Object.values(value.continuations).filter((frame) => frame.pending).length <= 1,
+    'SAVE_WAIT',
+    'Only one foreground wait may be active.',
+  );
 }
 
-export function validateSnapshot(value: Snapshot, resolve: (id: string) => unknown): void {
+export function validateSnapshot(value: Snapshot, resolve: (id: string) => AnyFragment): void {
   validatePosition(value, resolve);
   invariant(Array.isArray(value.back) && Array.isArray(value.forward), 'SAVE_HISTORY', 'Invalid reference history.');
-  for (const entry of [...value.back, ...value.forward]) validatePosition(entry, resolve);
   assertJson(value.state);
+  validateReferences(value.state, resolve);
   invariant(
     !Array.isArray(value.state) && typeof value.state === 'object' && value.state !== null,
     'SAVE_STATE',
@@ -133,11 +147,16 @@ export function resolveWork(work?: WorkDefinition): Readonly<Required<WorkDefini
   return Object.freeze({ id, saveVersion });
 }
 
+function checkIdentity(data: SaveData, work?: WorkDefinition): void {
+  invariant(data.abi === ABI_VERSION, 'SAVE_ABI', 'The save uses an incompatible runtime ABI.');
+  invariant(data.storyId === work?.id, 'SAVE_STORY', 'The save belongs to a different work.');
+}
+
+/** Decode the envelope before linking any routes, so an upgrade can repair renamed positions. */
 export function readSave(
   source: string,
-  executionKey: string,
   work: Readonly<Required<WorkDefinition>> | undefined,
-  resolve: (id: string) => unknown,
+  options: LoadOptions,
 ): SaveData {
   let parsed: unknown;
   try {
@@ -150,16 +169,19 @@ export function readSave(
     'SAVE_SHAPE',
     'Invalid save data.',
   );
-  const data = parsed as SaveData;
-  invariant(data.abi === ABI_VERSION, 'SAVE_ABI', 'The save uses an incompatible runtime ABI.');
-  invariant(data.storyId === work?.id, 'SAVE_STORY', 'The save belongs to a different work.');
-  invariant(data.saveVersion === (work?.saveVersion ?? 1), 'SAVE_VERSION', 'The save schema version does not match.');
-  invariant(
-    data.executionKey === executionKey,
-    'SAVE_EXECUTION',
-    'The saved passage IDs or execution settings differ.',
-  );
+  let data = parsed as SaveData;
+  checkIdentity(data, work);
+  const oldVersion = data.saveVersion;
+  const newVersion = work?.saveVersion ?? 1;
+  invariant(Number.isSafeInteger(oldVersion) && oldVersion > 0, 'SAVE_VERSION', 'Invalid save version.');
+  const { upgrade } = options;
+  invariant(upgrade === undefined || typeof upgrade === 'function', 'SAVE_UPGRADE', 'Expected an upgrade callback.');
+  if (upgrade && oldVersion < newVersion) {
+    assertSync(upgrade(data, oldVersion, newVersion));
+    // The callback may keep its draft or assign external objects into any of the histories.
+    data = cloneState(data);
+    checkIdentity(data, work);
+  }
   invariant(Array.isArray(data.past) && Array.isArray(data.future), 'SAVE_HISTORY', 'Invalid save history.');
-  for (const snapshot of [...data.past, ...data.future, data.present]) validateSnapshot(snapshot, resolve);
   return data;
 }

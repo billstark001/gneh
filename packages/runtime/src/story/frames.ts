@@ -1,9 +1,11 @@
-import { type AnyFragment, type FragmentProps, type MountInfo, type State, type ViewInput } from '@gneh/core';
+import type { ActiveSuspension } from '../api-types.js';
+import { ExecutionStore } from './execution.js';
+import { type AnyFragment, type FragmentProps, type MountInfo, type ViewInput } from '@gneh/core';
 
 export interface RegionOverride {
   replace: boolean;
-  before: (ViewInput | AnyFragment)[];
-  after: (ViewInput | AnyFragment)[];
+  before: ViewInput[];
+  after: ViewInput[];
 }
 
 /** Runtime identity and transient UI state for one mounted Fragment invocation. */
@@ -21,8 +23,8 @@ export interface Frame {
   locals: Map<string, unknown>;
   /** Suspension keys already crossed by this mounted invocation. */
   passed: Set<string>;
-  /** Serialized lexical slots applied when their scope is reconstructed. */
-  restoredScopes: Map<string, State>;
+  execution: ExecutionStore;
+  pending?: ActiveSuspension;
 }
 
 export function createFrame(
@@ -45,7 +47,7 @@ export function createFrame(
     declaredRegions: new Set(),
     locals: new Map(),
     passed: new Set(),
-    restoredScopes: new Map(),
+    execution: new ExecutionStore(),
   };
 }
 
@@ -61,7 +63,7 @@ export function disposeFrame(frame: Frame): void {
   frame.cleanups.clear();
   frame.locals.clear();
   frame.passed.clear();
-  frame.restoredScopes.clear();
+
   frame.regions.clear();
   frame.declaredRegions.clear();
   frame.props = {};

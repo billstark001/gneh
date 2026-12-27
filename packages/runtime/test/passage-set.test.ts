@@ -16,7 +16,7 @@ test('PassageSet setup plans compose in order and rebuild transient registration
   const setupA = definePassage({
     id: 'SetupA',
     render(ctx) {
-      ctx.state.order = String(ctx.state.order ?? '') + 'A';
+      ctx.publish('order', 'A');
       ctx.publish(
         'shared',
         defineView(() => 'A'),
@@ -27,7 +27,7 @@ test('PassageSet setup plans compose in order and rebuild transient registration
   const setupB = definePassage({
     id: 'SetupB',
     render(ctx) {
-      ctx.state.order = String(ctx.state.order ?? '') + 'B';
+      ctx.publish('order', String(ctx.bindings.order) + 'B');
       return [];
     },
   });
@@ -35,11 +35,11 @@ test('PassageSet setup plans compose in order and rebuild transient registration
   const inherited = definePassageSet({ passages: [setupA, start], setup: [setupA] });
   const passages = definePassageSet({ passages: [inherited, setupB], setup: [setupB] });
   const instance = new Story(passages, { state: { order: '' } }).start();
-  assert.equal(instance.state.order, 'AB');
+  assert.equal(instance.registrations.get('order'), 'AB');
   const first = instance.registrations.get('shared');
   assert.ok(first);
   instance.reset();
-  assert.equal(instance.state.order, 'AB');
+  assert.equal(instance.registrations.get('order'), 'AB');
   assert.notEqual(instance.registrations.get('shared'), first);
   assert.throws(
     () => definePassageSet({ passages: [setupA, start], setup: [setupA, setupA] }),
@@ -55,7 +55,6 @@ test('failed setup rolls back state and registry during start and load', () => {
       ctx.onDispose(() => disposals++);
     },
     render(ctx) {
-      ctx.state.value = 99;
       ctx.publish(
         'temporary',
         defineView(() => 'temporary'),
@@ -78,7 +77,7 @@ test('failed setup rolls back state and registry during start and load', () => {
   save.present.state.fail = true;
   save.present.state.value = 7;
   assert.throws(() => instance.load(JSON.stringify(save)), /setup failed/);
-  assert.deepEqual(instance.state, { fail: false, value: 99 });
+  assert.deepEqual(instance.state, { fail: false, value: 0 });
   assert.equal(instance.registrations.get('temporary'), registration);
   assert.equal(text(instance.view), 'ready');
   assert.equal(disposals, 1, 'only the failed replacement setup frame is disposed');
@@ -87,10 +86,11 @@ test('failed setup rolls back state and registry during start and load', () => {
 });
 
 test('load and reset start a lazy story without replaying setup on first view', () => {
+  let installs = 0;
   const setup = definePassage({
     id: 'Setup',
-    render(ctx) {
-      ctx.state.runs += 1;
+    render() {
+      installs++;
       return [];
     },
   });
@@ -102,12 +102,20 @@ test('load and reset start a lazy story without replaying setup on first view', 
     },
   });
   const passages = definePassageSet({ passages: [setup, start], setup: [setup] });
-  const makeStory = () => new Story(passages, { state: { runs: 0 } });
+  const makeStory = () =>
+    new Story(passages, {
+      state: { runs: 0 },
+      initialize(state) {
+        state.runs = Number(state.runs) + 1;
+      },
+    });
 
   const source = makeStory().start();
   const loaded = makeStory();
   loaded.load(source.save());
   const loadedRuns = loaded.state.runs;
+  assert.equal(loadedRuns, 1);
+  assert.equal(installs, 2);
   assert.equal(text(loaded.view), String(loadedRuns));
   assert.equal(loaded.state.runs, loadedRuns);
 
@@ -115,6 +123,7 @@ test('load and reset start a lazy story without replaying setup on first view', 
   reset.reset();
   assert.equal(text(reset.view), '1');
   assert.equal(reset.state.runs, 1);
+  assert.equal(installs, 3);
 });
 
 test('undo and redo preserve the history limit for loaded branch histories', () => {

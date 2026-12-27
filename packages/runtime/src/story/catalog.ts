@@ -1,7 +1,6 @@
 import { ABI_VERSION, cloneState, invariant, type AnyFragment, type State, type StoryIR } from '@gneh/core';
-import { defineIRFragment } from '../compiler/interpreter.js';
-import { isPassage } from '../definitions/fragment.js';
-import { getPassageSetSetup } from '../definitions/passage-set.js';
+import { checkImports, instantiateModule } from '../compiler/module-initializer.js';
+import { getPassageSetSetup, isPassageSet, definePassages } from '../definitions/passage-set.js';
 import type { Passage, PassageSet, StoryOptions } from '../api-types.js';
 
 export interface StoryInitialization {
@@ -31,40 +30,46 @@ export function initializeStoryInput(
     'RANDOM_SEED',
     'StoryOptions.seed must be an unsigned 32-bit integer.',
   );
-  const storyIR = input as StoryIR;
-  if (typeof storyIR.abi === 'number' && Array.isArray(storyIR.passages)) {
-    invariant(storyIR.abi === ABI_VERSION, 'ABI_VERSION', `Unsupported story ABI: ${storyIR.abi}`);
-    const passages = new Map<string, AnyFragment>();
-    for (const passageIR of storyIR.passages) {
-      const passage = defineIRFragment(passageIR);
-      register(passage);
-      passages.set(passage.id, passage);
-    }
-    return {
-      route: options.entry ?? storyIR.entry,
-      values: cloneState({ ...storyIR.state, ...options.state }),
-      setup: (storyIR.setup ?? []).map((id) => {
-        const passage = passages.get(id);
-        invariant(passage && isPassage(passage), 'SETUP_MISSING', `Unknown setup passage: ${id}`);
-        return passage;
-      }),
-    };
+  let passageSet: PassageSet;
+  let entry = options.entry;
+  let state = options.state ?? {};
+  if (isPassageSet(input)) {
+    invariant(
+      !options.imports,
+      'MODULE_IMPORT',
+      'Supply explicit imports when instantiating a module, before composing its PassageSet.',
+    );
+    passageSet = input;
+  } else {
+    const story = input as StoryIR;
+    invariant(story.abi === ABI_VERSION, 'ABI_VERSION', `Unsupported story ABI: ${story.abi}`);
+    invariant(Array.isArray(story.modules), 'MODULE_IR', 'Expected a module table.');
+    const ids = new Set<string>();
+    const bindings = story.modules.map((module) => {
+      invariant(!ids.has(module.id), 'DUPLICATE_MODULE', `Duplicate module id: ${module.id}`);
+      ids.add(module.id);
+      const imports = options.imports && Object.hasOwn(options.imports, module.id) ? options.imports[module.id] : {};
+      checkImports(module, imports);
+      return imports;
+    });
+    passageSet = definePassages(...story.modules.map((module, index) => instantiateModule(module, bindings[index])));
+    entry ??= story.entry;
+    state = { ...story.state, ...state };
   }
-  const passageSet = input as PassageSet;
   for (const passage of Object.values(passageSet)) register(passage);
   const starts = Object.values(passageSet).filter(
     (passage) => Array.isArray(passage.metadata.tags) && passage.metadata.tags.includes('start'),
   );
   invariant(
-    options.entry || starts.length === 1,
+    entry || starts.length === 1,
     'ENTRY_REQUIRED',
     starts.length > 1
       ? 'Multiple passages have the start tag; select StoryOptions.entry.'
       : 'Select StoryOptions.entry or mark exactly one passage with the start tag.',
   );
   return {
-    route: options.entry ?? starts[0].id,
-    values: cloneState(options.state ?? {}),
+    route: entry ?? starts[0].id,
+    values: cloneState(state),
     setup: getPassageSetSetup(passageSet),
   };
 }

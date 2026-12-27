@@ -1,27 +1,40 @@
 import {
+  assertSync,
   bindParameters,
   bindingOwner,
   evaluateExpression,
   executeEffects,
+  flattenScope,
   invariant,
   lexicalScope,
+  namedCallable,
+  type AnyFragment,
   type CallableCallIR,
   type CallableIR,
-  type EffectCallableRuntime,
+  type CallableReference,
   type EffectNode,
+  type EvaluationContext,
   type EvaluationPhase,
   type Expression,
   type FragmentContext,
   type PassageIR,
+  type RenderInput,
   type Scope,
   type StoryNode,
-  type ValueCallableBodyIR,
+  type View,
 } from '@gneh/core';
+import { runtimeClosures } from '../brands.js';
 import { deepReadonly } from '../internal/readonly.js';
 import { isAuthoredCallable } from '../definitions/callable.js';
-import type { AuthoredCallable } from '../api-types.js';
+import { execution } from '../story/execution.js';
+import type { ActionContext, AuthoredCallable, ViewContext } from '../api-types.js';
+import {
+  captureReference,
+  indexCallables,
+  isCallableReference,
+  validateCallableReference,
+} from './callable-reference.js';
 
-const maxIRDepth = 128;
 const maxCallDepth = 128;
 
 interface RuntimeCallable {
@@ -31,180 +44,213 @@ interface RuntimeCallable {
   readonly environment: Scope;
 }
 
-interface SerializedCallable {
-  readonly kind: 'gneh.callable-ref';
-  readonly declaration: string;
-}
+export const childrenSlot = Symbol('children');
 
 export interface ChildrenInvocation {
   readonly body: StoryNode[];
   readonly environment: Scope;
-  readonly path: string;
 }
 
-const isCallable = (value: unknown): value is RuntimeCallable =>
-  !!value && typeof value === 'object' && (value as RuntimeCallable).kind === 'gneh.callable';
-const isSerializedCallable = (value: unknown): value is SerializedCallable =>
-  !!value && typeof value === 'object' && (value as SerializedCallable).kind === 'gneh.callable-ref';
+export const isRuntimeCallable = (value: unknown): value is RuntimeCallable =>
+  !!value && typeof value === 'object' && runtimeClosures.has(value);
 
-/** Index callable declarations once, independently from invocation state. */
-function indexCallables(ir: PassageIR): Map<string, CallableIR> {
-  const declarations = new Map<string, CallableIR>();
-  const collectCallable = (callable: CallableIR, depth: number): void => {
-    invariant(depth < maxIRDepth, 'IR_DEPTH', 'Maximum runtime IR nesting exceeded.');
-    declarations.set(callable.id, callable);
-    if (callable.phase === 'view') collectNodes(callable.body as StoryNode[], depth);
-    else if (callable.phase === 'effect') collectEffects(callable.body as EffectNode[], depth);
-    else collectEffects((callable.body as ValueCallableBodyIR).effects, depth);
-  };
-  const collectEffects = (effects: EffectNode[], depth: number): void => {
-    invariant(depth < maxIRDepth, 'IR_DEPTH', 'Maximum runtime IR nesting exceeded.');
-    for (const effect of effects) {
-      if (effect.type === 'assign-callable' || effect.type === 'publish-callable')
-        collectCallable(effect.callable, depth + 1);
-      else if (effect.type === 'call' && effect.call.callee.type === 'inline')
-        collectCallable(effect.call.callee.callable, depth + 1);
-      else if (effect.type === 'if') {
-        collectEffects(effect.yes, depth + 1);
-        collectEffects(effect.no, depth + 1);
-      } else if (effect.type === 'each') collectEffects(effect.body, depth + 1);
-    }
-  };
-  const collectNodes = (nodes: StoryNode[], depth: number): void => {
-    invariant(depth < maxIRDepth, 'IR_DEPTH', 'Maximum runtime IR nesting exceeded.');
-    for (const node of nodes) {
-      if (node.type === 'callable') collectCallable(node.callable, depth + 1);
-      if (node.type === 'if') {
-        collectNodes(node.yes, depth + 1);
-        collectNodes(node.no, depth + 1);
-      } else if ('children' in node) collectNodes(node.children, depth + 1);
-      if (node.type === 'effect') collectEffects(node.effects, depth + 1);
-      if (
-        (node.type === 'button' || node.type === 'control' || node.type === 'navigation') &&
-        node.action?.callee.type === 'inline'
-      )
-        collectCallable(node.action.callee.callable, depth + 1);
-      if (node.type === 'call' && node.call.callee.type === 'inline')
-        collectCallable(node.call.callee.callable, depth + 1);
-    }
-  };
-  collectNodes(ir.body, 0);
-  return declarations;
+function instantiate(declaration: CallableIR, environment: Scope): RuntimeCallable {
+  const closure = Object.freeze({ kind: 'gneh.callable' as const, phase: declaration.phase, declaration, environment });
+  runtimeClosures.set(closure, environment);
+  return closure;
 }
 
-/** Owns declaration lookup and the explicit parent-linked environments captured by authored callables. */
-export class CallableRuntime implements EffectCallableRuntime {
-  private readonly declarations: Map<string, CallableIR>;
+function actionContext(ctx: FragmentContext): ActionContext {
+  return Object.freeze({
+    phase: 'effect',
+    state: ctx.state,
+    navigate: ctx.navigate.bind(ctx),
+    random: ctx.random.bind(ctx),
+    host: ctx.host.bind(ctx),
+    afterCommit: ctx.afterCommit.bind(ctx),
+    slot: ctx.slot.bind(ctx),
+    setSlot: ctx.setSlot.bind(ctx),
+    deleteSlot: ctx.deleteSlot.bind(ctx),
+  });
+}
+
+/** Values have local scratch bindings. Their caller's lexical cells are never writable. */
+function readonlyEnvironment(environment: Scope): Scope {
+  return Object.freeze(
+    flattenScope(environment, (value) =>
+      isRuntimeCallable(value) || isAuthoredCallable(value) ? value : deepReadonly(value),
+    ),
+  );
+}
+
+export class CallableRuntime {
   private callDepth = 0;
 
   constructor(ir: PassageIR) {
-    this.declarations = indexCallables(ir);
+    indexCallables(ir);
   }
 
-  private instantiate(declaration: CallableIR, environment: Scope): RuntimeCallable {
-    return Object.freeze({ kind: 'gneh.callable', phase: declaration.phase, declaration, environment });
+  callableValue(declaration: CallableIR, environment: Scope): RuntimeCallable | CallableReference {
+    return declaration.capture === 'lexical'
+      ? instantiate(declaration, environment)
+      : captureReference(declaration, environment);
   }
 
-  callableValue(declaration: CallableIR, environment: Scope): RuntimeCallable | SerializedCallable {
-    this.declarations.set(declaration.id, declaration);
-    return declaration.capture === 'story'
-      ? Object.freeze({ kind: 'gneh.callable-ref', declaration: declaration.id })
-      : this.instantiate(declaration, environment);
+  resolve(value: unknown, ctx: FragmentContext): RuntimeCallable | AuthoredCallable | undefined {
+    if (isAuthoredCallable(value) || isRuntimeCallable(value)) return value;
+    if (!isCallableReference(value)) return;
+    const linked = validateCallableReference(value, ctx.resolvePassage.bind(ctx))!;
+    const environment = lexicalScope(linked.bindings, deepReadonly(value.captures));
+    return instantiate(linked.declaration, environment);
   }
 
-  resolve(value: unknown): RuntimeCallable | AuthoredCallable | undefined {
-    if (isAuthoredCallable(value)) return value;
-    if (isCallable(value)) return value;
-    if (!isSerializedCallable(value)) return;
-    const declaration = this.declarations.get(value.declaration);
-    return declaration ? this.instantiate(declaration, lexicalScope()) : undefined;
-  }
-
-  context(ctx: FragmentContext, phase: EvaluationPhase = ctx.phase): FragmentContext {
-    const state = phase === 'value' ? deepReadonly(ctx.state) : ctx.state;
-    const methods = new Map<PropertyKey, Function>();
-    let enhanced: FragmentContext;
-    enhanced = new Proxy(ctx, {
-      get: (target, property) => {
-        if (property === 'phase') return phase;
-        if (property === 'state') return state;
-        if (property === 'invokeValueCallable')
-          return (value: unknown, args: readonly unknown[]) => this.invokeValue(value, args, enhanced);
-        const value = Reflect.get(target, property, target) as unknown;
-        if (typeof value !== 'function') return value;
-        const bound = methods.get(property);
-        if (bound) return bound;
-        const next = value.bind(target);
-        methods.set(property, next);
-        return next;
+  context(ctx: FragmentContext, phase: EvaluationPhase = ctx.phase, address = ctx.mountKey): EvaluationContext {
+    const helpers = new WeakMap<object, unknown>();
+    return {
+      phase,
+      get bindings() {
+        return ctx.bindings;
       },
+      state: phase === 'value' || phase === 'materialize' ? deepReadonly(ctx.state) : ctx.state,
+      step: () => ctx.step(),
+      random: (min, max) => (phase === 'materialize' ? execution(ctx).random(min, max, address) : ctx.random(min, max)),
+      expressionBinding: (value) => {
+        // Check each helper call before a surrounding operator can swallow its result.
+        if (typeof value === 'function') {
+          if (!helpers.has(value))
+            helpers.set(
+              value,
+              new Proxy(value, {
+                apply: (fn, receiver, args) => this.boundedCall(ctx, () => Reflect.apply(fn, receiver, args)),
+              }),
+            );
+          return helpers.get(value);
+        }
+        if (!isAuthoredCallable(value) && !isRuntimeCallable(value) && !isCallableReference(value)) return value;
+        if (!helpers.has(value)) helpers.set(value, (...args: unknown[]) => this.invokeValue(value, args, ctx));
+        return helpers.get(value);
+      },
+    };
+  }
+
+  execute(effects: EffectNode[], ctx: FragmentContext, scope: Scope, context = this.context(ctx)): void {
+    executeEffects(effects, context, scope, {
+      callableValue: (declaration, environment) => this.callableValue(declaration, environment),
+      invokeEffect: (call, caller) => this.invokeEffect(call, ctx, caller),
     });
-    return enhanced;
   }
 
   evaluate(expression: Expression, ctx: FragmentContext, scope: Scope): unknown {
     return evaluateExpression(expression.ast, this.context(ctx), scope);
   }
 
+  materialize(expression: Expression, ctx: FragmentContext, scope: Scope, address: string): unknown {
+    return evaluateExpression(expression.ast, this.context(ctx, 'materialize', address), scope);
+  }
+
   callee(call: CallableCallIR, ctx: FragmentContext, scope: Scope): unknown {
     if (call.callee.type === 'inline') return this.callableValue(call.callee.callable, scope);
     if (call.callee.type === 'expression') return this.evaluate(call.callee.expression, ctx, scope);
-    return (
-      bindingOwner(scope, call.callee.name)?.[call.callee.name] ?? ctx.bindings[call.callee.name] ?? call.callee.name
-    );
+    const name = call.callee.name;
+    if (name.startsWith('$')) return namedCallable(ctx, scope, name.slice(1));
+    const owner = bindingOwner(scope, name);
+    return owner ? owner[name] : ctx.bindings[name];
   }
 
-  private boundedCall<T>(invoke: () => T): T {
+  private boundedCall<T>(ctx: FragmentContext, invoke: () => T): T {
+    ctx.step();
     invariant(this.callDepth < maxCallDepth, 'CALL_DEPTH', 'Maximum authored callable recursion exceeded.');
     this.callDepth++;
     try {
-      return invoke();
+      return assertSync(invoke());
     } finally {
       this.callDepth--;
     }
   }
 
   invokeEffect(call: CallableCallIR, ctx: FragmentContext, caller: Scope, values?: readonly unknown[]): void {
-    this.boundedCall(() => this.invokeEffectUnchecked(call, ctx, caller, values));
-  }
-
-  private invokeEffectUnchecked(
-    call: CallableCallIR,
-    ctx: FragmentContext,
-    caller: Scope,
-    values?: readonly unknown[],
-  ): void {
-    const target = this.resolve(this.callee(call, ctx, caller));
-    invariant(target, 'E_CALLABLE', 'An effect call requires an authored callable.');
-    invariant(target.phase === 'effect', 'E_CALLABLE_PHASE', `Cannot call a ${target.phase} callable as an effect.`);
-    if (isAuthoredCallable(target)) {
-      target.invoke(...(values ?? call.args.map((argument) => this.evaluate(argument, ctx, caller))), ctx);
-      return;
-    }
-    const child = lexicalScope(target.environment);
-    bindParameters(
-      target.declaration.params,
-      values ?? call.args.map((argument) => this.evaluate(argument, ctx, caller)),
-      ctx,
-      child,
-    );
-    executeEffects(target.declaration.body as EffectNode[], ctx, child, this);
+    this.boundedCall(ctx, () => {
+      invariant(
+        ctx.phase === 'enter' || ctx.phase === 'action',
+        'E_PURITY',
+        'An effect requires an enter or action context.',
+      );
+      const target = this.resolve(this.callee(call, ctx, caller), ctx);
+      invariant(target, 'E_CALLABLE', 'An effect call requires an authored callable.');
+      invariant(target.phase === 'effect', 'E_CALLABLE_PHASE', `Cannot call a ${target.phase} callable as an effect.`);
+      const args = values ?? call.args.map((argument) => this.evaluate(argument, ctx, caller));
+      if (isAuthoredCallable(target)) return target.invoke(actionContext(ctx), ...args);
+      const declaration = target.declaration;
+      invariant(declaration.phase === 'effect', 'E_CALLABLE_PHASE', 'Expected an effect declaration.');
+      const child = lexicalScope(target.environment);
+      const context = this.context(ctx);
+      bindParameters(declaration.params, args, context, child);
+      this.execute(declaration.body, ctx, child, context);
+    });
   }
 
   invokeValue(value: unknown, args: readonly unknown[], ctx: FragmentContext): unknown {
-    return this.boundedCall(() => this.invokeValueUnchecked(value, args, ctx));
+    return this.boundedCall(ctx, () => {
+      const target = this.resolve(value, ctx);
+      invariant(target, 'E_CALLABLE', 'A value call requires an authored callable.');
+      invariant(target.phase === 'value', 'E_CALLABLE_PHASE', `Cannot call a ${target.phase} callable as a value.`);
+      const cache = new WeakMap<object, unknown>();
+      const inputs = deepReadonly(args, cache);
+      if (isAuthoredCallable(target))
+        return target.invoke(Object.freeze({ phase: 'value', state: deepReadonly(ctx.state, cache) }), ...inputs);
+      const declaration = target.declaration;
+      invariant(declaration.phase === 'value', 'E_CALLABLE_PHASE', 'Expected a value declaration.');
+      const child = lexicalScope(readonlyEnvironment(target.environment));
+      const context = this.context(ctx, 'value');
+      bindParameters(declaration.params, inputs, context, child);
+      this.execute(declaration.body.effects, ctx, child, context);
+      return evaluateExpression(declaration.body.result.ast, context, child);
+    });
   }
 
-  private invokeValueUnchecked(value: unknown, args: readonly unknown[], ctx: FragmentContext): unknown {
-    const target = this.resolve(value);
-    invariant(target, 'E_CALLABLE', 'A value call requires an authored callable.');
-    invariant(target.phase === 'value', 'E_CALLABLE_PHASE', `Cannot call a ${target.phase} callable as a value.`);
-    if (isAuthoredCallable(target)) return target.invoke(...args, ctx);
-    const child = lexicalScope(target.environment);
-    bindParameters(target.declaration.params, args, ctx, child);
-    const body = target.declaration.body as ValueCallableBodyIR;
-    const valueContext = this.context(ctx, 'value');
-    executeEffects(body.effects, valueContext, child, this);
-    return evaluateExpression(body.result.ast, valueContext, child);
+  invokeView(
+    target: AuthoredCallable,
+    args: readonly unknown[],
+    ctx: FragmentContext,
+    path: string,
+    children: (key: string) => View[],
+  ): View[] {
+    invariant(target.phase === 'view', 'E_CALLABLE_PHASE', `Cannot call a ${target.phase} callable as a view.`);
+    const keys = new Set<string>();
+    let rendering = true;
+    let includes = 0;
+    const context: ViewContext = Object.freeze<ViewContext>({
+      phase: 'view',
+      state: deepReadonly(ctx.state),
+      link: ctx.link.bind(ctx),
+      include: (target: string | AnyFragment, props: object = {}, key?: string) => {
+        const address = path + '/include:' + (key === undefined ? includes++ : JSON.stringify(key));
+        return typeof target === 'string'
+          ? ctx.include(target, props as Record<string, unknown>, address)
+          : ctx.include(target, props, address);
+      },
+      slot: ctx.slot.bind(ctx),
+      dispatch: (action) => ctx.dispatch((current) => assertSync(action(actionContext(current)))),
+      children: (key = 'default') => {
+        invariant(rendering, 'E_CHILDREN', 'Children can only be inserted while rendering their view.');
+        invariant(
+          typeof key === 'string' || Number.isFinite(key),
+          'E_KEY',
+          'Children require a string or numeric key.',
+        );
+        const id = JSON.stringify(key);
+        invariant(!keys.has(id), 'DUPLICATE_KEY', `Duplicate children key: ${id}`);
+        keys.add(id);
+        return ctx.suspended ? [] : children(id);
+      },
+    });
+    try {
+      return this.boundedCall(ctx, () => {
+        const input = assertSync(target.invoke(context, ...deepReadonly(args))) as RenderInput;
+        return ctx.evaluate(input, `${path}/authored`).view;
+      });
+    } finally {
+      rendering = false;
+    }
   }
 }
