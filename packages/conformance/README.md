@@ -2,6 +2,8 @@
 
 This private workspace package owns end-to-end language examples which compile a complete source document, construct a `Story`, execute optional interactions, and compare the final renderer projection. Parser, CST, IR-shape, diagnostics, compiler-emission, and runtime-kernel unit tests remain in their owning packages.
 
+Every successfully compiled case executes twice with the same seed. The first run reads a JSON round trip of `StoryIR`. The second imports the generated ESM file and uses its `PassageSet`. After startup and every step, the suite compares the XML projection, state, current passage, registrations, undo/redo and browsing availability, and the suspension condition. The final output must also match the authored fence. Compiler tests cover JS imports, cycles, live exports and multi-file composition.
+
 ## Specification files
 
 Cases live in `cases/*.md` and are ordinary Markdown with this hierarchy:

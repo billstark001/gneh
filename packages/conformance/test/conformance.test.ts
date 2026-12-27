@@ -1,9 +1,10 @@
-import { describe, test } from 'vitest';
+import { afterAll, describe, test } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { compileSource } from '../../compiler/dist/index.js';
+import os from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { compileSource, generateModule } from '../../compiler/dist/index.js';
 import type { View } from '../../core/dist/index.js';
 import { inkdown } from '../../inkdown/dist/index.js';
 import { karlowe } from '../../karlowe/dist/index.js';
@@ -14,12 +15,15 @@ import { parseConformance, type ConformanceCase } from './spec.js';
 
 const casesDirectory = fileURLToPath(new URL('../cases', import.meta.url));
 const dialects = [inkdown(), karlowe(), sugarcast()];
+const output = await fs.mkdtemp(path.join(os.tmpdir(), 'gneh-conformance-'));
+let caseIndex = 0;
+afterAll(() => fs.rm(output, { recursive: true, force: true }));
 
 function descendants(nodes: readonly View[]): View[] {
   return nodes.flatMap((node) => [node, ...descendants(node.children ?? [])]);
 }
 
-function runCase(item: ConformanceCase): string {
+async function runCase(item: ConformanceCase): Promise<string> {
   const result = compileSource(item.input, `${path.basename(item.file, '.md')}.${item.dialect}`, {
     dialect: item.dialect,
     dialects,
@@ -32,8 +36,42 @@ function runCase(item: ConformanceCase): string {
     assert.equal(item.projection, 'text', 'Expected failures use a text output fence');
     return errors.map((diagnostic) => `${diagnostic.code}: ${diagnostic.message}`).join('\n');
   }
+  const { story } = result;
+  const interpreted = await execute(item, () => new Story(JSON.parse(JSON.stringify(story)), { seed: 72 }));
+  const emitted = await execute(item, async () => {
+    const runtime = new URL('../../runtime/dist/compiler/index.js', import.meta.url);
+    const { code } = generateModule(story.modules[0], item.input);
+    const linked = code.replace('"@gneh/runtime/compiler"', JSON.stringify(runtime.href));
+    const file = path.join(output, `case-${++caseIndex}.mjs`);
+    await fs.writeFile(file, linked);
+    const esm = await import(pathToFileURL(file).href);
+    return new Story(esm.default, { seed: 72, entry: story.entry, state: story.state });
+  });
+  assert.deepEqual(emitted, interpreted);
+  return interpreted.output;
+}
+
+function observe(story: Story) {
+  return {
+    xml: new XMLRenderer().render(story.view),
+    state: JSON.parse(JSON.stringify(story.state)),
+    current: story.current,
+    registrations: [...story.registrations.keys()].sort(),
+    undo: story.canUndo,
+    redo: story.canRedo,
+    back: story.canBack,
+    forward: story.canForward,
+    resume: story.suspension?.resume,
+  };
+}
+
+async function execute(item: ConformanceCase, create: () => Story | Promise<Story>) {
+  const trace: ReturnType<typeof observe>[] = [];
+  let story: Story | undefined;
   try {
-    const story = new Story(result.story, { entry: item.options.entry, state: item.options.state }).start();
+    story = await create();
+    story.start();
+    trace.push(observe(story));
     const saves = new Map<string, string>();
     for (const step of item.options.steps ?? []) {
       if ('activate' in step) {
@@ -61,6 +99,7 @@ function runCase(item: ConformanceCase): string {
       else if ('forward' in step) assert.equal(story.forward(), true, 'No next reading location');
       else if ('undo' in step) assert.equal(story.undo(), true, 'Nothing to undo');
       else assert.equal(story.redo(), true, 'Nothing to redo');
+      trace.push(observe(story));
     }
     assert.notEqual(item.options.expect?.error, true, 'Expected the case to fail');
     if (item.options.expect?.state) assert.deepEqual({ ...story.state }, item.options.expect.state);
@@ -69,11 +108,13 @@ function runCase(item: ConformanceCase): string {
       assert.deepEqual([...story.registrations.keys()].sort(), [...item.options.expect.registrations].sort());
     if (item.options.expect?.canUndo !== undefined) assert.equal(story.canUndo, item.options.expect.canUndo);
     if (item.options.expect?.canRedo !== undefined) assert.equal(story.canRedo, item.options.expect.canRedo);
-    return item.projection === 'xml' ? new XMLRenderer().render(story.view) : renderText(story.view);
+    return { trace, output: item.projection === 'xml' ? new XMLRenderer().render(story.view) : renderText(story.view) };
   } catch (error) {
     if (item.options.expect?.error !== true) throw error;
     assert.equal(item.projection, 'text', 'Expected failures use a text output fence');
-    return error instanceof Error ? error.message : String(error);
+    return { trace, output: error instanceof Error ? error.message : String(error) };
+  } finally {
+    story?.dispose();
   }
 }
 
@@ -83,8 +124,8 @@ for (const file of files) {
   const cases = parseConformance(source, file);
   describe(file, () => {
     for (const item of cases)
-      test(`${item.group} > ${item.name}`, () => {
-        assert.equal(runCase(item), item.output);
+      test(`${item.group} > ${item.name}`, async () => {
+        assert.equal(await runCase(item), item.output);
       });
   });
 }

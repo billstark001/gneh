@@ -202,9 +202,11 @@ Total: 10 Collect
 
 ```inkdown
 :: Start [start]
+@materialized {
 before {{ $value }}
 @effect { @do $value += 1; }
 after {{ $value }}
+}
 ```
 
 ```json
@@ -283,4 +285,78 @@ Ready
 
 ```xml
 <gneh><paragraph key="&quot;i0:root/0&quot;"><strong key="&quot;i0:root/0/0&quot;"><text key="&quot;i0:root/0/0/0&quot;">bold</text></strong></paragraph></gneh>
+```
+
+## Decisions and reached values
+
+### Local result survives a fresh story load and feeds an expression target
+
+```inkdown
+:: Start [start]
+@view Row(stop) { @option(stop.id, stop.enabled) {{{ stop.label }}} }
+@choose route {
+  @each (stop of $stops; key stop.id) { @Row(stop) }
+} @else {Closed}
+@do $count += 1
+@pause(ticket)
+[[! Depart -> {{ route }}]]
+:: Hill
+On the hill
+```
+
+```json
+{
+  "state": { "stops": [{ "id": "Hill", "enabled": true, "label": "Up" }], "count": 0 },
+  "steps": [
+    { "activate": "Up" },
+    { "save": "ticket" },
+    { "load": "ticket" },
+    { "advance": true },
+    { "activate": "Depart" }
+  ],
+  "expect": { "state": { "count": 1, "stops": [{ "id": "Hill", "enabled": true, "label": "Up" }] }, "current": "Hill" }
+}
+```
+
+```text
+On the hill
+```
+
+--------
+
+### A decision with only disabled options takes the empty arm
+
+```inkdown
+:: Start [start]
+@choose answer {
+  @option($stop.name, false) {Train}
+} @else {Walk}
+{{answer === null}}
+```
+
+```text
+Walktrue
+```
+
+--------
+
+### Local evaluation follows the reached block
+
+```inkdown
+:: Start [start]
+@view Unused() { @effect { @do $count += 100; } }
+@action raise() { @do $count += 1; }
+@materialized {
+Was {{ $count }}
+  @reactive {Now {{ $count }}}
+}
+Live {{ $count }} [[Raise => raise()]]
+```
+
+```json
+{ "state": { "count": 1 }, "steps": [{ "activate": "Raise" }] }
+```
+
+```text
+Was 1Now 2Live 2 Raise
 ```

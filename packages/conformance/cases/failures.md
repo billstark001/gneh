@@ -55,7 +55,7 @@ passage body
 ```
 
 ```text
-PASSAGE_AS_VIEW: Card is a passage, not a view callable. Declare an explicit view with @view.
+PASSAGE_AS_VIEW: Card is a passage. Declare an explicit view with @view.
 ```
 
 --------

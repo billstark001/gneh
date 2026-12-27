@@ -112,24 +112,24 @@ disabledEnable
 setup: [Definitions]
 ---
 :: Definitions
-@do $setups += 1
-@view Marker() {setup}
+@const restored = $count
+@view Marker() {installed={{ restored }}}
 @publish { Marker }
 :: Start [start]
 @action add { @do $count += 1; }
-setups={{ $setups }} count={{ $count }} @Marker() [[Add => add]]
+count={{ $count }} @Marker() [[Add => add]]
 ```
 
 ```json
 {
-  "state": { "setups": 0, "count": 0 },
-  "steps": [{ "save": "initial" }, { "activate": "Add" }, { "load": "initial" }],
-  "expect": { "state": { "setups": 2, "count": 0 }, "registrations": ["Marker"] }
+  "state": { "count": 0 },
+  "steps": [{ "activate": "Add" }, { "save": "one" }, { "activate": "Add" }, { "load": "one" }],
+  "expect": { "state": { "count": 1 }, "registrations": ["Marker"] }
 }
 ```
 
 ```text
-setups=2 count=0 setup Add
+count=1 installed=1 Add
 ```
 
 --------
@@ -141,22 +141,23 @@ setups=2 count=0 setup Add
 setup: [Initialize]
 ---
 :: Initialize
-@do $setups += 1
+@view Count() {count={{ $count }}}
+@publish { Count }
 :: Start [start]
 @action add { @do $count += 1; }
-setups={{ $setups }} count={{ $count }} [[Add => add]]
+@Count() [[Add => add]]
 ```
 
 ```json
 {
-  "state": { "setups": 0, "count": 0 },
+  "state": { "count": 0 },
   "steps": [{ "activate": "Add" }, { "reset": true }],
-  "expect": { "state": { "setups": 1, "count": 0 }, "canUndo": false, "canRedo": false }
+  "expect": { "state": { "count": 0 }, "registrations": ["Count"], "canUndo": false, "canRedo": false }
 }
 ```
 
 ```text
-setups=1 count=0 Add
+count=0 Add
 ```
 
 --------

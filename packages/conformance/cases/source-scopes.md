@@ -1,6 +1,6 @@
 # Source-module and Story scope behavior
 
-These executable cases cover the scope and lifetime rules accepted by [`0002-source-modules-and-story-manifests.md`](../../../docs/decisions/0002-source-modules-and-story-manifests.md). Static ESM linkage and emitted live bindings remain compiler tests because they execute generated JavaScript rather than a `Story`; this file owns the observable language/runtime boundary.
+These executable cases cover the scope and lifetime rules accepted by [`0002-source-modules-and-story-manifests.md`](../../../docs/decisions/0002-source-modules-and-story-manifests.md). Each case runs from a serialized module table and from an emitted ESM module. Compiler tests cover native import cycles and named live exports.
 
 ## Inkdown lexical scope
 
@@ -99,19 +99,21 @@ Hello
 setup: [First, Second]
 ---
 :: First
-@do $trace += "A"
+@view Marker() {A}
+@publish { Marker }
 :: Second
-@do $trace += "B"
+@view Marker() {B}
+@publish { Marker }
 :: Start [start]
-{{ $trace }}
+@Marker()
 ```
 
 ```json
-{ "state": { "trace": "" }, "expect": { "state": { "trace": "AB" } } }
+{ "expect": { "state": {}, "registrations": ["Marker"] } }
 ```
 
 ```text
-AB
+B
 ```
 
 ## Karlowe lexical scope
