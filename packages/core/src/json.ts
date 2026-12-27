@@ -56,15 +56,12 @@ export function cloneState<T>(value: T): T {
   assertJson(value);
   // Render contexts expose JSON through read-only proxies. structuredClone
   // rejects those proxies, including when nested inside otherwise plain props.
-  const seen = new Map<object, Json>();
+  // Persist trees, so a shared input reference has the same semantics after a JSON round trip.
   const copy = (input: Json): Json => {
     if (input === null || typeof input !== 'object') return input;
-    const existing = seen.get(input);
-    if (existing) return existing;
     const result = Array.isArray(input)
       ? input.map(copy)
       : Object.fromEntries(Object.entries(input).map(([name, child]) => [name, copy(child)]));
-    seen.set(input, result);
     return result;
   };
   return copy(value) as T;

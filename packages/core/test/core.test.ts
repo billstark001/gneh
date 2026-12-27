@@ -11,10 +11,11 @@ describe('@gneh/core', () => {
     expect(clone.player).not.toBe(original.player);
   });
 
-  test('clones JSON passed through read-only views without losing numeric or shared values', () => {
+  test('clones JSON passed through read-only views and expands shared values into a tree', () => {
     const nested = new Proxy({ n: -0 }, {});
     const result = cloneState({ items: [nested], selected: nested });
-    expect(result.selected).toBe(result.items[0]);
+    expect(result.selected).not.toBe(result.items[0]);
+    expect(result.selected).toEqual(result.items[0]);
     expect(result.selected).not.toBe(nested);
     expect(Object.is(result.selected.n, -0)).toBe(true);
   });
