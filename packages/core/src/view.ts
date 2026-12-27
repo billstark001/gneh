@@ -12,13 +12,14 @@ import { display } from './json.js';
 
 export type Scope = Record<string, unknown>;
 
-export type EvaluationPhase = 'render' | 'enter' | 'action' | 'value';
+export type EvaluationPhase = 'render' | 'materialize' | 'enter' | 'action' | 'value';
 
 export interface EvaluationContext {
   readonly state: State;
   readonly bindings: Readonly<Record<string, unknown>>;
   readonly phase: EvaluationPhase;
-  invokeValueCallable?(value: unknown, args: readonly unknown[], scope: Scope): unknown;
+  /** Adapt a linked callable to a synchronous pure-expr function. */
+  expressionBinding?(value: unknown): unknown;
   step(): void;
   random(min: number, max: number): number;
 }
@@ -29,6 +30,8 @@ export interface View {
     | 'text'
     | 'group'
     | 'choice'
+    /** A local result awaiting binding by the nearest selection scope. */
+    | 'option'
     | 'reference'
     | 'button'
     | 'region'
@@ -67,7 +70,7 @@ export interface FlowSuspend {
   readonly purpose?: 'reading' | 'required';
   readonly id?: string;
   readonly resume: ResumeCondition;
-  /** Store the JSON resume value in a continuation local with this name. */
+  /** Store the JSON resume value in a persistent slot with this name. */
   readonly bind?: string;
 }
 
@@ -79,11 +82,20 @@ export interface FlowEach {
   readonly render: (item: Json, index: number, ctx: FragmentContext) => RenderInput;
 }
 
-export type FlowNode = ViewInput | Flow | FlowLazy | FlowSuspend | FlowEach;
+export interface FlowSelect {
+  readonly kind: 'gneh.flow.select';
+  readonly id?: string;
+  readonly bind?: string;
+  readonly render: (ctx: FragmentContext) => RenderInput;
+  readonly empty?: (ctx: FragmentContext) => RenderInput;
+}
+
+export type FlowNode = ViewInput | Flow | FlowLazy | FlowSuspend | FlowEach | FlowSelect;
 
 /** A declarative, resumable render program for handwritten passages and views. */
 export interface Flow {
   readonly kind: 'gneh.flow';
+  readonly id?: string;
   readonly nodes: readonly FlowNode[];
 }
 
@@ -108,9 +120,9 @@ export interface RuntimeExtension {
 }
 
 export interface RegionHandle {
-  set(content: ViewInput | AnyFragment): void;
-  append(content: ViewInput | AnyFragment): void;
-  prepend(content: ViewInput | AnyFragment): void;
+  set(content: ViewInput): void;
+  append(content: ViewInput): void;
+  prepend(content: ViewInput): void;
   clear(): void;
   reset(): void;
 }
@@ -136,28 +148,31 @@ export interface FragmentContext extends EvaluationContext {
   readonly restoring: boolean;
   /** True after the current render pass reaches an unresolved suspension. */
   readonly suspended: boolean;
-  dispatch(action: (ctx: FragmentContext) => void): void;
+  dispatch(action: (ctx: FragmentContext) => void, kind?: 'action' | 'decision'): void;
   regionView(name: string, fallback: () => View[]): View;
   navigate<P extends object>(target: Fragment<P>, ...args: {} extends P ? [props?: P] : [props: P]): void;
   navigate(target: string, props?: FragmentProps): void;
   mutate(fn: (state: State) => void): void;
-  /** Per-mounted-fragment transient storage used by materialized source dialects. */
-  local<T>(key: string, initialize: (ctx: FragmentContext) => T): T;
-  setLocal<T>(key: string, value: T): void;
-  /** JSON continuation storage. It is retained by history and save/load. */
-  continuation<T extends Json>(key: string, initialize: (ctx: FragmentContext) => T): T;
-  setContinuation<T extends Json>(key: string, value: T): void;
-  deleteContinuation(key: string): void;
+  afterCommit(job: () => void): void;
+  resolvePassage(id: string): AnyFragment;
+  /** Mount-owned, never serialized. Initialization does not grant write access. */
+  local<T>(key: string, initialize: () => T): T;
+  /** A read-only JSON value owned by this resumable instance. */
+  slot<T extends Json>(key: string, initialize: () => T): T;
+  setSlot(key: string, value: Json): void;
+  deleteSlot(key: string): void;
   /** Evaluate a handwritten declarative flow inside this mounted Fragment. */
   evaluate(input: RenderInput, key?: string): RenderEvaluation;
   /** Install a suspension point. Returns true when evaluation must stop here. */
   suspend(
     key: string,
-    resume?: ResumeCondition,
+    resume?: ResumeCondition | (() => ResumeCondition),
     accept?: (value: Json | undefined, ctx: FragmentContext) => void,
     reading?: 'boundary' | 'end',
   ): boolean;
-  /** Execute an initialization effect once; restoration marks it complete without replaying it. */
+  /** Install once per committed mount, including after restoration. */
+  resource(key: string, install: () => void | (() => void)): void;
+  /** Execute a semantic effect once per reading position. */
   effect(key: string, action: (ctx: FragmentContext) => void): void;
   host(operation: string, args?: unknown[]): unknown;
   invokeExtension(id: string, phase: InvocationPhase, args: readonly unknown[], children: () => View[]): View[];
@@ -232,6 +247,18 @@ export const v = {
     attrs: { target },
     activate,
   }),
+  /** Contribute a JSON result to an enclosing @choose or v.select. */
+  option: (label: ViewInput, value: Json, enabled = true): View => ({
+    kind: 'option',
+    attrs: { value, disabled: !enabled },
+    children: normalizeView(label),
+  }),
+  /** Stop before the next instruction while at least one decision is available. */
+  select: (render: FlowSelect['render'], options: Pick<FlowSelect, 'id' | 'bind' | 'empty'> = {}): FlowSelect => ({
+    kind: 'gneh.flow.select',
+    render,
+    ...options,
+  }),
   extension: (name: string, attrs: Record<string, unknown>, ...children: ViewInput[]): View => ({
     kind: `extension:${name}`,
     attrs,
@@ -248,6 +275,7 @@ export const v = {
   /** Defer one segment and add a reading boundary if another instruction follows. */
   step: (render: (ctx: FragmentContext) => RenderInput, id?: string): Flow => ({
     kind: 'gneh.flow',
+    id,
     nodes: [
       { kind: 'gneh.flow.lazy', id: id ? `${id}:content` : undefined, render },
       { kind: 'gneh.flow.suspend', purpose: 'reading', id, resume: { type: 'manual' } },

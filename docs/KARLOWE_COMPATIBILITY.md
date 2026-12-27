@@ -29,6 +29,24 @@ The lexer is a new single-pass scanner. It owns balanced macros, hooks, strings,
 
 Harlowe passage output is materialized because Harlowe wikifies source in order. Inkdown remains reactive. The policy is an IR field rather than a dialect check in the runtime, so a future frontend can select either model without coupling packages. Bound controls are intentionally live and continue to read current state.
 
+## Macro values and save data
+
+```karlowe
+:: Start [start]
+(set: _factor to 2)
+(set: $cost to (macro: num-type _n, [(output-data: _n * _factor + $tax)]))
+[[Next]]
+:: Next
+(set: $tax to 1)
+Before~>(set: $answer to ($cost: 4))(print: $answer)
+```
+
+Saving on `Next` before the pause resolves and advancing after a fresh load prints 9. The `$cost` slot holds a reference to the declaration in `Start`. It captures the referenced temporary `_factor` by value at assignment. `$tax` reads the current story state at invocation. Declaration IDs are scoped to a passage and use the phase, name and occurrence among matching declarations. Source offsets and unrelated prose changes do not affect the ID. Changes to declaration identity or capture layout may require a save migration.
+
+Assigning a macro directly to `_name` creates a lexical callable. Captures for persistent references must be JSON data. The runtime never writes JavaScript closures or macro bodies to save data. A missing declaration or unknown capture invalidates the reference.
+
+`(output-data:)` can use local temporaries. It cannot mutate state, invoke actions or draw randomness, including when called by `(set:)`. A direct materialized `(random:)` or `(either:)` draws once when reached. The continuation stores its result. `(output:)[...]` runs a view with normal story node semantics.
+
 ## Explicit exclusions
 
 Karlowe's portable source profile accepts `(macro:)` values whose body is portable effect code followed by `(output-data:)` or `(output:)[...]`. It rejects constructs whose identity depends on Harlowe's rendered document: text selectors, `enchant`, `click`/`click-replace` matching, arbitrary changer attachment, timers/live hooks, arbitrary Harlowe macro protocols, scripts, and private dialog/file APIs. This is not a ban on implementing the visible effect in a gneh application. Root-scoped event delegation, browser capabilities, post-render decoration, portals, and extension renderers can provide those effects without exposing ambient DOM authority to portable story source; [DOM behavior and host integration](DOM_BEHAVIORS.md) demonstrates the boundary and the story-code bridge. Trusted compiler configuration may register a new lowering that satisfies the criteria below; that does not install a Harlowe runtime. Adding one of these to the portable language requires a new semantic IR operation or an explicit host capability; implementing it as an implicit global `querySelector`, hidden global state, or silent fallback is outside the portable project boundary.
@@ -45,7 +63,7 @@ An extension is suitable for the portable profile when all of the following hold
 
 - Markup scanning is linear over consumed source and retains offsets in a compact CST that is independent of the semantic lowering registry.
 - Lowering dispatch normalizes once at the frontend boundary and uses a caller-owned `Map`; built-ins and extensions share the same constant-time lookup path.
-- Materialized values use one frame-local `Map`; there is no signal graph or generic Harlowe AST interpreter.
+- The instance continuation holds materialized JSON values under structural keys.
 - Named-hook changes address runtime regions directly and never scan the DOM.
 - The runtime still performs transaction-level view recomputation, allowing the existing keyed renderer to preserve node identity.
 - Dialect-only syntax stays in `@gneh/karlowe`; core additions are small semantic operations that another frontend or renderer can implement independently.

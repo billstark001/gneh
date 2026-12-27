@@ -18,7 +18,6 @@ export function printEffects(effects: EffectNode[], indent = '  '): string {
           if (s.call.callee.type !== 'binding')
             throw new GnehError('MIGRATION_UNREPRESENTABLE', 'Dynamic callable effects cannot be printed as Inkdown.');
           return `${indent}@call ${s.call.callee.name}(${s.call.args.map((argument) => printExpression(argument.ast)).join(', ')});`;
-        case 'publish-callable':
         case 'assign-callable':
           throw new GnehError(
             'MIGRATION_UNREPRESENTABLE',
@@ -45,6 +44,12 @@ export function toInkdown(passages: PassageIR[]): string {
             return escapeText(n.value);
           case 'value':
             return `{{ ${printExpression(n.expression.ast)} }}`;
+          case 'block':
+            return `\n@${n.evaluation} {\n${render(n.children)}\n}\n`;
+          case 'select':
+            return `\n@choose${n.name ? ' ' + n.name : ''} {\n${render(n.children)}\n}${n.empty.length ? ` @else {\n${render(n.empty)}\n}` : ''}\n`;
+          case 'option':
+            return `\n@option(${printExpression(n.value.ast)}${n.enabled ? ', ' + printExpression(n.enabled.ast) : ''}) {${render(n.children)}}\n`;
           case 'if':
             return `\n@if (${printExpression(n.test.ast)}) {\n${render(n.yes)}\n}${n.no.length ? ` @else {\n${render(n.no)}\n}` : ''}\n`;
           case 'each':
@@ -52,7 +57,7 @@ export function toInkdown(passages: PassageIR[]): string {
           case 'include':
             return `@${n.target}(${n.props ? printExpression(n.props.ast) : ''})`;
           case 'navigation': {
-            if (n.action)
+            if (n.action || (n.target.kind === 'expression' && n.target.at === 'after-action'))
               throw new GnehError(
                 'MIGRATION_UNREPRESENTABLE',
                 'A decision with an inline action needs a rewrite.',
@@ -60,7 +65,9 @@ export function toInkdown(passages: PassageIR[]): string {
               );
             const prefix = n.intent === 'reference' ? '? ' : n.intent === 'decision' ? '! ' : '';
             const label = renderLabel(n.children);
-            return `[[${prefix}${label} -> ${n.target}${n.props ? '(' + printExpression(n.props.ast) + ')' : ''}]]`;
+            const target =
+              n.target.kind === 'static' ? n.target.id : `{{ ${printExpression(n.target.expression.ast)} }}`;
+            return `[[${prefix}${label} -> ${target}${n.props ? '(' + printExpression(n.props.ast) + ')' : ''}]]`;
           }
           case 'button':
             if (n.action.callee.type !== 'binding')
@@ -84,9 +91,15 @@ export function toInkdown(passages: PassageIR[]): string {
             return `\n@effect {\n${printEffects(n.effects)}\n}\n`;
           case 'join':
             return '\n~+\n';
-          case 'decision-gate':
-            throw new GnehError('MIGRATION_UNREPRESENTABLE', 'Migrate before applying flow policies.', n.span);
           case 'suspend': {
+            if (
+              n.purpose === 'reading' &&
+              n.resume.type === 'manual' &&
+              !n.bind &&
+              n.id &&
+              /^[A-Za-z_][\w.-]*$/.test(n.id)
+            )
+              return block ? `\n@pause(${n.id})\n` : `@pause(${n.id})`;
             if (n.purpose === 'reading' && n.resume.type === 'manual' && !n.bind && !n.id) {
               const prior = nodes[index - 1];
               const ownLine = block || (prior?.type === 'content' && prior.kind === 'break');
@@ -187,9 +200,10 @@ export function toInkdown(passages: PassageIR[]): string {
       const metadata = { ...p.metadata };
       delete metadata.name;
       delete metadata.dialect;
+      const body = render(p.body).trim();
       return `:: ${p.name} ${JSON.stringify(metadata)}\n${Object.entries(p.constants)
         .map(([name, value]) => `@const ${name} = ${printExpression(value.ast)}\n`)
-        .join('')}\n${render(p.body).trim()}\n`;
+        .join('')}\n${p.evaluation === 'materialized' ? `@materialized {\n${body}\n}` : body}\n`;
     })
     .join('\n');
 }

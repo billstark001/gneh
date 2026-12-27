@@ -104,10 +104,10 @@ export interface SyntaxOptions {
  * Dialect readers plug in at token boundaries and cannot bypass depth/span tracking.
  */
 export class MarkupParser {
-  evaluation: 'reactive' | 'materialized' = 'reactive';
   readonly constants: Record<string, Expression> = {};
   private depth = 0;
   private labelDepth = 0;
+  private readonly declarationCounts = new Map<string, number>();
   constructor(readonly options: SyntaxOptions) {}
   get nesting(): number {
     return this.depth;
@@ -136,17 +136,21 @@ export class MarkupParser {
   error(code: string, message: string, start: number, end = start + 1): never {
     throw new GnehError(code, message, this.span(start, end));
   }
-  callable(
-    phase: CallableIR['phase'],
+  callable<P extends CallableIR['phase']>(
+    phase: P,
     name: string | undefined,
     params: BindingPattern[],
-    body: CallableIR['body'],
+    body: Extract<CallableIR, { phase: P }>['body'],
     source: string,
     span: Span,
     capture: CallableIR['capture'] = 'lexical',
   ): CallableIR {
     if (name) safeKey(name);
-    return { id: `${span.file}:${span.start}`, phase, capture, name, params, body, source, span };
+    const symbol = `${phase}:${name ?? ''}`;
+    const ordinal = this.declarationCounts.get(symbol) ?? 0;
+    this.declarationCounts.set(symbol, ordinal + 1);
+    // The public signature pairs P and its corresponding body before erasure.
+    return { id: `${symbol}:${ordinal}`, phase, capture, name, params, body, source, span } as CallableIR;
   }
   addAction(body: EffectNode[], source: string, span: Span, params: BindingPattern[] = []): CallableCallIR {
     return {

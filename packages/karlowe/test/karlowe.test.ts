@@ -15,7 +15,7 @@ describe('@gneh/karlowe', () => {
     });
     const lowered = parseKarlowe(':: Start [start]\n(mystery: $hp)', 'story.karlowe');
     expect(lowered.diagnostics).toEqual([]);
-    expect(lowered.passages[0]?.capabilities).toContain('runtime-extension:karlowe/mystery');
+    expect(lowered.module.passages[0]?.capabilities).toContain('runtime-extension:karlowe/mystery');
   });
 
   test('bounds adversarial CST nesting without overflowing the JavaScript stack', () => {
@@ -23,7 +23,7 @@ describe('@gneh/karlowe', () => {
     expect(() => parseKarloweCST('['.repeat(depth) + 'x' + ']'.repeat(depth))).toThrow(/CST nesting/);
   });
 
-  test('dynamic expressions and views preserve lexical and registry identifiers across pauses', () => {
+  test('dynamic expressions and views preserve lexical and story identifiers across pauses', () => {
     const result = parseKarlowe(
       `:: Start [start]
 (set: _Multiply_By to (macro: num-type _value, [(output-data: _value * 2)]))A~>(print: (_Multiply_By: 4))
@@ -31,14 +31,14 @@ describe('@gneh/karlowe', () => {
       'story.karlowe',
     );
     expect(result.diagnostics).toEqual([]);
-    const body = result.passages[0].body;
-    expect(body.filter((n) => n.type === 'value').map((n) => n.expression.ast.arguments[0])).toMatchObject([
+    const body = result.module.passages[0].body;
+    expect(body.filter((n) => n.type === 'value').map((n) => n.expression.ast.callee)).toMatchObject([
       { type: 'Identifier', name: '_Multiply_By' },
-      { callee: { name: 'gnehRegistry' }, arguments: [{ value: 'Multiply_By' }] },
+      { callee: { name: 'gnehMacro' }, arguments: [{ value: 'Multiply_By' }] },
     ]);
     expect(body.filter((n) => n.type === 'call').map((n) => n.call.callee)).toMatchObject([
-      { type: 'expression', expression: { ast: { name: '_Local_View' } } },
-      { type: 'binding', name: 'Global_View' },
+      { type: 'binding', name: '_Local_View' },
+      { type: 'binding', name: '$Global_View' },
     ]);
   });
 

@@ -5,9 +5,9 @@ import {
   type BindingStore,
   type ExpressionNode,
 } from 'pure-expr';
-import { invariant } from './errors.js';
+import { assertSync, invariant } from './errors.js';
 import { safeKey } from './json.js';
-import { bindingOwner, flattenScope, hasBinding } from './scope.js';
+import { bindingOwner, hasBinding } from './scope.js';
 import type { EvaluationContext, Scope } from './view.js';
 
 const maxExpressionSteps = 100_000;
@@ -50,8 +50,8 @@ function variables(ctx: EvaluationContext, scope: Scope): BindingStore {
     },
     get(name) {
       if (name.startsWith('$')) return ctx.state[safeKey(localName(name))];
-      if (name.startsWith('_')) return bindingOwner(scope, safeKey(name))?.[safeKey(name)];
-      return bindingOwner(scope, name)?.[name];
+      const value = bindingOwner(scope, name)?.[name];
+      return ctx.expressionBinding ? ctx.expressionBinding(value) : value;
     },
     set(name, value) {
       if (name.startsWith('$')) {
@@ -82,26 +82,46 @@ function variables(ctx: EvaluationContext, scope: Scope): BindingStore {
   };
 }
 
+/** A named story callable occupies a data slot. Linked names remain ordinary bindings. */
+export function namedCallable(ctx: EvaluationContext, scope: Scope, name: string): unknown {
+  const key = safeKey(name);
+  invariant(
+    ctx.phase !== 'value' || (name !== 'host' && name !== 'navigate'),
+    'E_PURITY',
+    'Host effects require an action.',
+  );
+  if (Object.hasOwn(ctx.state, key)) return ctx.state[key];
+  const owner = bindingOwner(scope, key);
+  return owner ? owner[key] : ctx.bindings[key];
+}
+
 function capabilities(ctx: EvaluationContext, scope: Scope): Record<string, unknown> {
   const random = (min: number, max: number) => {
     invariant(
-      ctx.phase === 'enter' || ctx.phase === 'action',
+      ctx.phase === 'enter' || ctx.phase === 'action' || ctx.phase === 'materialize',
       'E_PURITY',
-      'Randomness must be stored during enter/actions.',
+      'Randomness in a reactive render or value callable is forbidden.',
     );
     return ctx.random(min, max);
   };
-  return {
+  const linked: Scope = {
     ...intrinsicValues,
     random,
     either: (...values: unknown[]) => values[random(0, values.length - 1)],
-    ...ctx.bindings,
-    gnehRegistry: (name: string) => ctx.bindings[safeKey(name)],
-    gnehCallValue: (value: unknown, ...args: unknown[]) => {
-      invariant(ctx.invokeValueCallable, 'E_CALLABLE', 'Value callable invocation is unavailable.');
-      return ctx.invokeValueCallable(value, args, scope);
+    gnehMacro: (name: string) => {
+      invariant(ctx.expressionBinding, 'E_CALLABLE', 'A macro requires a linked callable environment.');
+      return ctx.expressionBinding(namedCallable(ctx, scope, name));
     },
   };
+  const bindings = ctx.bindings;
+  for (const name of Object.keys(bindings)) {
+    if (name === 'gnehMacro' || (ctx.phase === 'value' && (name === 'host' || name === 'navigate'))) continue;
+    Object.defineProperty(linked, name, {
+      enumerable: true,
+      get: () => (ctx.expressionBinding ? ctx.expressionBinding(bindings[name]) : bindings[name]),
+    });
+  }
+  return linked;
 }
 
 const renderEvaluator = new JSEvaluator(
@@ -131,19 +151,23 @@ const effectCache = new WeakMap<ExpressionNode, (context?: object) => unknown>()
 /** Evaluate the shared restricted ESTree against one Gneh phase and scope. */
 export function evaluateExpression(ast: ExpressionNode, ctx: EvaluationContext, scope: Scope): unknown {
   ctx.step();
-  const cache = ctx.phase === 'render' ? renderCache : effectCache;
-  const evaluator = ctx.phase === 'render' ? renderEvaluator : effectEvaluator;
+  const readonly = ctx.phase === 'render' || ctx.phase === 'materialize';
+  const cache = readonly ? renderCache : effectCache;
+  const evaluator = readonly ? renderEvaluator : effectEvaluator;
   let execute = cache.get(ast);
   if (!execute) {
     execute = evaluator.compile(ast);
     cache.set(ast, execute);
   }
-  const data = { ...flattenScope(scope), state: ctx.state };
-  return execute(
-    createEvaluationEnvironment({
-      data,
-      variables: variables(ctx, scope),
-      capabilities: capabilities(ctx, scope),
-    }),
+  // Lexical names are already live in variables(). Copying the scope would force every import.
+  const data = { state: ctx.state };
+  return assertSync(
+    execute(
+      createEvaluationEnvironment({
+        data,
+        variables: variables(ctx, scope),
+        capabilities: capabilities(ctx, scope),
+      }),
+    ),
   );
 }

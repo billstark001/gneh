@@ -28,3 +28,17 @@ export class GnehError extends Error {
 export function invariant(condition: unknown, code: string, message: string): asserts condition {
   if (!condition) throw new GnehError(code, message);
 }
+
+/** A suspended host job must resume through a new input, never a retained draft. */
+export function assertSync<T>(result: T): T {
+  if (
+    result != null &&
+    (typeof result === 'object' || typeof result === 'function') &&
+    typeof (result as { then?: unknown }).then === 'function'
+  ) {
+    // The caller receives the synchronous diagnostic. Observe a later rejection too.
+    void Promise.resolve(result).catch(() => {});
+    throw new GnehError('ASYNC_RESULT', 'Expected a synchronous result. Deliver asynchronous work through a task.');
+  }
+  return result;
+}

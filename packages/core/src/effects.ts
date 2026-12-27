@@ -108,7 +108,7 @@ function declarePattern(
 }
 
 export interface EffectCallableRuntime {
-  invokeEffect(call: CallableCallIR, ctx: EvaluationContext, scope: Scope, values?: readonly unknown[]): void;
+  invokeEffect(call: CallableCallIR, scope: Scope): void;
   callableValue(callable: CallableIR, scope: Scope): unknown;
 }
 
@@ -144,7 +144,11 @@ export function executeEffects(
   scope: Scope,
   runtime: EffectCallableRuntime,
 ): void {
-  invariant(ctx.phase !== 'render', 'E_PURITY', 'Effects require an enter/action context.');
+  invariant(
+    ctx.phase !== 'render' && ctx.phase !== 'materialize',
+    'E_PURITY',
+    'Effects require an enter/action context.',
+  );
   for (const effect of effects) {
     ctx.step();
     switch (effect.type) {
@@ -185,26 +189,28 @@ export function executeEffects(
           owner[name] = runtime.callableValue(effect.callable, scope);
           break;
         }
-        const child = lexicalScope(scope, { gnehCallableValue: runtime.callableValue(effect.callable, scope) });
+        // Supply the reference as data without resolving it into an expression function.
+        const child = lexicalScope(scope, { gnehCallableValue: () => runtime.callableValue(effect.callable, scope) });
         evaluateExpression(
           {
             type: 'AssignmentExpression',
             operator: '=',
             left: effect.target,
-            right: { type: 'Identifier', name: 'gnehCallableValue' },
+            right: {
+              type: 'CallExpression',
+              callee: { type: 'Identifier', name: 'gnehCallableValue' },
+              arguments: [],
+              optional: false,
+            },
           },
           ctx,
           child,
         );
         break;
       }
-      case 'publish-callable': {
-        invariant('publish' in ctx && typeof ctx.publish === 'function', 'E_PUBLISH', 'Publication requires a Story.');
-        ctx.publish(effect.name, runtime.callableValue(effect.callable, scope));
-        break;
-      }
       case 'call': {
-        runtime.invokeEffect(effect.call, ctx, scope);
+        invariant(ctx.phase === 'enter' || ctx.phase === 'action', 'E_PURITY', 'A value cannot call an effect.');
+        runtime.invokeEffect(effect.call, scope);
         break;
       }
     }

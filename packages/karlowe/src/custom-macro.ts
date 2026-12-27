@@ -9,6 +9,33 @@ interface Attachment {
   end: number;
 }
 
+/** Capture only lexical inputs actually named by the lowered macro. World variables
+ * continue to resolve against the current Story, including after another passage loads. */
+function capturedNames(callable: CallableIR): string[] {
+  const names = new Set<string>();
+  const pending: unknown[] = [callable.body];
+  while (pending.length) {
+    const node = pending.pop();
+    if (!node || typeof node !== 'object') continue;
+    if (
+      'type' in node &&
+      (node.type === 'Identifier' || node.type === 'binding') &&
+      'name' in node &&
+      typeof node.name === 'string'
+    ) {
+      if (/^_[A-Za-z]/u.test(node.name) || node.name === 'props') names.add(node.name);
+      continue;
+    }
+    for (const [key, child] of Object.entries(node)) {
+      if (key === 'span' || key === 'attrs' || key === 'source') continue;
+      if ((key === 'property' || key === 'key') && 'computed' in node && !node.computed) continue;
+      pending.push(child);
+    }
+  }
+  for (const param of callable.params) if (param.type === 'Identifier') names.delete(param.name);
+  return [...names].sort();
+}
+
 export function customMacroAssignment(
   first: KarloweMacroToken,
   parser: MarkupParser,
@@ -18,6 +45,14 @@ export function customMacroAssignment(
   const pieces = splitTopLevel(first.args, ' to ');
   if (pieces.length !== 2 || !pieces[1].trimStart().startsWith('(macro:')) return;
   const left = pieces[0].trim();
+  const target = parser.expr(left, base + first.argsStart + first.args.indexOf(left));
+  if (target.ast.type !== 'Identifier' && target.ast.type !== 'MemberExpression')
+    return parser.error(
+      'KARLOWE_ASSIGN',
+      'Custom macro assignment target must be a variable or property.',
+      target.span.start,
+    );
+  const binding = target.ast.type === 'Identifier' ? target.ast.name : undefined;
   const right = pieces[1].trim();
   const rightOffset = first.args.indexOf(pieces[1]) + pieces[1].indexOf(right);
   const literal = readKarloweMacro(right, 0);
@@ -75,12 +110,11 @@ export function customMacroAssignment(
     if (name === 'outputdata') {
       callable = parser.callable(
         'value',
-        undefined,
+        binding,
         params,
         { effects: prefix, result: parser.expr(macro.args, bodyOffset + macro.argsStart) },
         body,
         declarationSpan,
-        'lexical',
       );
       cursor = macro.end;
       break;
@@ -100,7 +134,7 @@ export function customMacroAssignment(
           false,
         ),
       );
-      callable = parser.callable('view', undefined, params, nodes, body, declarationSpan, 'lexical');
+      callable = parser.callable('view', binding, params, nodes, body, declarationSpan);
       cursor = attached.end;
       break;
     }
@@ -114,14 +148,6 @@ export function customMacroAssignment(
     return parser.error('KARLOWE_MACRO_OUTPUT', 'A custom macro must use (output:) or (output-data:).', bodyOffset);
   if (body.slice(cursor).trim())
     return parser.error('KARLOWE_MACRO_OUTPUT', 'Custom macro output must be final.', bodyOffset + cursor);
-  const target = parser.expr(left, base + first.argsStart + first.args.indexOf(left));
-  if (target.ast.type !== 'Identifier' && target.ast.type !== 'MemberExpression')
-    return parser.error(
-      'KARLOWE_ASSIGN',
-      'Custom macro assignment target must be a variable or property.',
-      target.span.start,
-    );
-  if (target.ast.type === 'Identifier' && target.ast.name.startsWith('$'))
-    return { type: 'publish-callable', name: target.ast.name.slice(1), callable };
+  if (!binding?.startsWith('_')) callable.capture = { kind: 'story', names: capturedNames(callable) };
   return { type: 'assign-callable', target: target.ast, callable };
 }

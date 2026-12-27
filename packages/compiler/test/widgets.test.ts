@@ -47,7 +47,7 @@ test('SugarCube widget capabilities include their lazily lowered bodies', () => 
   const result = compiled(source, 'sugarcast', {
     runtimeExtensionIds: ['sugarcast/hostvalue'],
   });
-  assert.ok(result.passages[0].capabilities.includes('runtime-extension:sugarcast/hostvalue'));
+  assert.ok(result.story.modules[0].passages[0].capabilities.includes('runtime-extension:sugarcast/hostvalue'));
 });
 
 test('SugarCube wiki-link headers and effect-only button control flow remain portable', () => {

@@ -1,4 +1,4 @@
-import { GnehError, type ParseResult, type StoryNode } from '@gneh/core';
+import { GnehError, type ParseResult, type PassageIR, type StoryNode } from '@gneh/core';
 import { splitPassages, diag } from '@gneh/source';
 import { parseSugarArguments, parseSugarExpression } from '@gneh/expression';
 import {
@@ -6,6 +6,7 @@ import {
   MacroLoweringRegistry,
   MarkupParser,
   balanced,
+  assembleModule,
   basePassage,
   splitTopLevel,
   storyCapabilities,
@@ -398,7 +399,7 @@ const expandSugarcast: MacroLowering<SugarcastMacroCST, SugarcastMacroMeta> = ({
     }
     case 'link':
     case 'button': {
-      const { label, target, targetExpression, targetSpan } = linkArguments(m.args, p, base + m.argStart);
+      const { label, target, targetSpan } = linkArguments(m.args, p, base + m.argStart);
       const b = readSugarcastBlock(source, m, registry),
         body = b.sections[0];
       const bodyEffects = actionBody(
@@ -410,6 +411,7 @@ const expandSugarcast: MacroLowering<SugarcastMacroCST, SugarcastMacroMeta> = ({
         (bodySource, opening) => readSugarcastBlock(bodySource, opening, registry),
       );
       if (target) {
+        if (target.kind === 'expression' && !bodyEffects.length) target.at = 'offer';
         const action = bodyEffects.length
           ? p.addAction(bodyEffects, body.body, p.span(base + body.base, base + body.base + body.body.length))
           : undefined;
@@ -420,16 +422,6 @@ const expandSugarcast: MacroLowering<SugarcastMacroCST, SugarcastMacroMeta> = ({
           end: b.end,
         };
       }
-      if (targetExpression)
-        bodyEffects.push({
-          type: 'expression',
-          expression: {
-            type: 'CallExpression',
-            callee: { type: 'Identifier', name: 'navigate' },
-            arguments: [targetExpression],
-            optional: false,
-          },
-        });
       const name = p.addAction(bodyEffects, body.body, p.span(base + body.base, base + body.base + body.body.length));
       return {
         nodes: [
@@ -445,8 +437,8 @@ const expandSugarcast: MacroLowering<SugarcastMacroCST, SugarcastMacroMeta> = ({
     }
     case 'checkbox': {
       const variable = firstString(m.args, p, base + m.argStart);
-      const values = variable.rest.trim().split(/\s+/);
-      if (values.length < 2 || values.length > 3 || (values.length === 3 && values[2] !== 'autocheck'))
+      const values = parseSugarArguments(variable.rest, p.span(base + m.argStart, base + m.end - 2));
+      if (values.length < 2 || values.length > 3 || (values.length === 3 && values[2].source !== 'autocheck'))
         return p.error(
           'SUGARCAST_CHECKBOX',
           'Portable checkbox expects <<checkbox "$variable" unchecked checked [autocheck]>>.',
@@ -461,8 +453,7 @@ const expandSugarcast: MacroLowering<SugarcastMacroCST, SugarcastMacroMeta> = ({
           base + m.argStart,
           base + m.end - 2,
         );
-      const unchecked = expr(values[0], p.span(base + m.argStart, base + m.end - 2));
-      const checked = expr(values[1], p.span(base + m.argStart, base + m.end - 2));
+      const [unchecked, checked] = values;
       const action = p.addAction(
         [
           {
@@ -490,7 +481,10 @@ const expandSugarcast: MacroLowering<SugarcastMacroCST, SugarcastMacroMeta> = ({
             type: 'control',
             control: 'checkbox',
             action,
-            value: target,
+            value: {
+              ...target,
+              ast: { type: 'BinaryExpression', operator: '===', left: target.ast, right: checked.ast },
+            },
             options: [],
             label: [],
             span,
@@ -677,8 +671,9 @@ export function parseSugarcast(
   options: SugarcastParseOptions = {},
 ): ParseResult {
   const lowerings = options.lowerings ?? createSugarcastLowerings();
-  const split = splitPassages(source, file),
-    result: ParseResult = { passages: [], diagnostics: [...split.diagnostics] };
+  const split = splitPassages(source, file);
+  const passages: PassageIR[] = [];
+  const diagnostics = [...split.diagnostics];
   const widgets = discoverWidgets(
     split.primary ? [split.primary, ...split.passages] : split.passages,
     file,
@@ -708,26 +703,13 @@ export function parseSugarcast(
         throw new Error('Bare render output is not allowed in the primary initializer.');
       parsed.capabilities = storyCapabilities(parsed.body);
       parsed.evaluation = 'materialized';
-      if (!initializer) result.passages.push(parsed);
+      if (!initializer) passages.push(parsed);
       return parsed;
     } catch (e) {
-      result.diagnostics.push(diag(e, passage.span));
+      diagnostics.push(diag(e, passage.span));
     }
   };
   const primary = split.primary ? parse(split.primary, true) : undefined;
   for (const passage of split.passages) parse(passage);
-  const automatic =
-    primary?.body.flatMap((node) =>
-      node.type === 'callable' && node.callable.escape === 'export' && node.callable.name
-        ? [{ local: node.callable.name, exported: node.callable.name }]
-        : [],
-    ) ?? [];
-  result.module = {
-    metadata: split.metadata,
-    imports: split.linkage.imports,
-    exports: [...split.linkage.exports, ...automatic],
-    setup: split.linkage.setup,
-    primary,
-  };
-  return result;
+  return { module: assembleModule(file, split, passages, primary), diagnostics };
 }

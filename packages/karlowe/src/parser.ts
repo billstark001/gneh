@@ -367,14 +367,15 @@ const expandKarlowe: MacroLowering<KarloweMacroToken, KarloweMacroMeta> = ({
     if (args.length !== 2) p.error('KARLOWE_ARGS', '(link-goto:) expects a label and target.', base + index);
     const label = literalString(args[0], p, base + first.argsStart);
     const targetAt = base + first.argsStart + first.args.lastIndexOf(args[1]);
-    const target = literalString(args[1], p, targetAt);
+    const target = p.expr(args[1], targetAt);
+    const id = target.ast.type === 'Literal' && typeof target.ast.value === 'string' ? target.ast.value : undefined;
     return {
       nodes: [
         {
           type: 'navigation',
           intent: 'decision',
-          target,
-          targetSpan: p.span(targetAt + 1, targetAt + args[1].length - 1),
+          target: id === undefined ? { kind: 'expression', expression: target, at: 'offer' } : { kind: 'static', id },
+          targetSpan: id === undefined ? undefined : p.span(targetAt + 1, targetAt + args[1].length - 1),
           children: [{ type: 'text', value: label, span }],
           span,
         },
@@ -627,9 +628,7 @@ export function createKarloweMacroReader(registry: KarloweLowerings = createKarl
           {
             type: 'call',
             call: {
-              callee: token.name.startsWith('$')
-                ? { type: 'binding', name: token.name.slice(1) }
-                : { type: 'expression', expression: parser.expr(token.name, base + token.start + 1) },
+              callee: { type: 'binding', name: token.name },
               args,
             },
             children: attachment.hook

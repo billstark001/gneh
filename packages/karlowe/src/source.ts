@@ -1,6 +1,6 @@
-import type { ParseResult } from '@gneh/core';
+import type { ParseResult, PassageIR } from '@gneh/core';
 import { diag, splitPassages } from '@gneh/source';
-import { basePassage, MarkupParser } from '@gneh/syntax';
+import { assembleModule, basePassage, MarkupParser } from '@gneh/syntax';
 import { parseKarloweExpression } from './expression.js';
 import { karloweMarkup } from './markup.js';
 import {
@@ -17,7 +17,8 @@ export interface KarloweParseOptions {
 export function parseKarlowe(source: string, file = 'story.karlowe', options: KarloweParseOptions = {}): ParseResult {
   const lowerings = options.lowerings ?? createKarloweLowerings();
   const split = splitPassages(source, file);
-  const result: ParseResult = { passages: [], diagnostics: [...split.diagnostics] };
+  const passages: PassageIR[] = [];
+  const diagnostics = [...split.diagnostics];
   const parse = (passage: (typeof split.passages)[number], initializer = false) => {
     try {
       const parsed = basePassage(
@@ -37,26 +38,13 @@ export function parseKarlowe(source: string, file = 'story.karlowe', options: Ka
       if (initializer && parsed.body.some((node) => node.type !== 'callable' && node.type !== 'effect'))
         throw new Error('Bare render output is not allowed in the primary initializer.');
       parsed.evaluation = 'materialized';
-      if (!initializer) result.passages.push(parsed);
+      if (!initializer) passages.push(parsed);
       return parsed;
     } catch (error) {
-      result.diagnostics.push(diag(error, passage.span));
+      diagnostics.push(diag(error, passage.span));
     }
   };
   const primary = split.primary ? parse(split.primary, true) : undefined;
   for (const passage of split.passages) parse(passage);
-  const automatic =
-    primary?.body.flatMap((node) =>
-      node.type === 'callable' && node.callable.escape === 'export' && node.callable.name
-        ? [{ local: node.callable.name, exported: node.callable.name }]
-        : [],
-    ) ?? [];
-  result.module = {
-    metadata: split.metadata,
-    imports: split.linkage.imports,
-    exports: [...split.linkage.exports, ...automatic],
-    setup: split.linkage.setup,
-    primary,
-  };
-  return result;
+  return { module: assembleModule(file, split, passages, primary), diagnostics };
 }

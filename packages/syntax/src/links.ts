@@ -93,12 +93,31 @@ export function readWikiLink(source: string, index: number, base: number, parser
     const children = parser.linkLabel(label, base + labelAt);
     node = { type: 'button', action: parser.effectCall(target, at), children, span };
   } else {
-    const route = /^([^()]+)\(([\s\S]*)\)$/.exec(target);
+    const computed = target.startsWith('{{') ? balanced(target, 0) : undefined;
+    const route = computed ? undefined : /^([^()]+)\(([\s\S]*)\)$/.exec(target);
+    if (computed) {
+      const rest = target.slice(computed.end).trim();
+      if (!delimiter || (rest && !(rest.startsWith('(') && rest.endsWith(')'))))
+        parser.error('LINK_TARGET', 'A dynamic target requires a label and an optional props expression.', at);
+      node = {
+        type: 'navigation',
+        intent,
+        target: {
+          kind: 'expression',
+          at: 'offer',
+          expression: parser.expr(target.slice(2, computed.end - 2), at + 2),
+        },
+        props: rest ? parser.expr(rest.slice(1, -1), at + target.length - rest.length + 1) : undefined,
+        children: parser.linkLabel(label, base + labelAt),
+        span,
+      };
+      return { nodes: [node], end: end + 2 };
+    }
     const props = route?.[2].trim() ? parser.expr(route[2], at + route[1].length + 1) : undefined;
     const id = route ? route[1].trim() : target;
     const children = parser.linkLabel(delimiter ? label : id, base + labelAt);
     const targetSpan = parser.span(at, at + id.length);
-    node = { type: 'navigation', intent, target: id, targetSpan, props, children, span };
+    node = { type: 'navigation', intent, target: { kind: 'static', id }, targetSpan, props, children, span };
   }
   return { nodes: [node], end: end + 2 };
 }

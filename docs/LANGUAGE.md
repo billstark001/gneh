@@ -44,7 +44,8 @@ Code fences do not open new Twee passages. CRLF and Unicode source offsets are p
 - Inline code and `\$hp` remain literal. `$1.50` is currency, not a state reference.
 - `$name` reads persistent story state; `state.name` exposes the same state object. `_name` is a scoped lexical temporary. A saved continuation retains JSON temporary values. Plain names resolve props, loop locals, authored lexical bindings, Story registrations, or module bindings, and `props.enemy` remains available explicitly.
 - Render expressions cannot mutate. Writes occur during enter or action effects.
-- State must remain finite JSON data; functions, DOM nodes, cycles, and unsafe keys are rejected.
+- Values needed to restore a reading position must be finite JSON data. These include Story state, route props, one-shot lexical values, frozen loop items and materialized arguments. Functions, DOM nodes, cycles and unsafe keys cannot be saved as data.
+- Reactive view parameters and ordinary display-loop variables are rebuilt from their expressions on each render and after load. They may carry transient values such as a formatter function. An omitted argument stays distinct from an explicit `null`, including when a view pauses.
 - Effect-time randomness uses a seeded PRNG stored in snapshots. Render-time randomness is rejected.
 
 These semantics belong to gneh. Familiar surface syntax does not import the source engine's complete value, history, or rendering model.
@@ -96,6 +97,10 @@ Loop keys must be unique strings or numbers. Without an explicit key, gneh uses 
 
 Navigation uses `[[Label -> Target]]`, `[[Target]]`, and optional props such as `[[Inspect -> Card({enemy: $enemy})]]`. An action button uses `[[Label => actionName(args)]]`. `@view` and `@action` both accept pure-expr binding-pattern parameters; a view call renders nodes, while an action call runs effects in the current transaction. `@children` inserts the caller-provided body inside a view.
 
+Use `[[! Continue -> {{ $next }}({id: $id})]]` to offer a computed route. The expression must yield a nonempty passage ID. The same syntax accepts a reference prefix or the default intent. A static destination produces a `{kind: "static", id}` target in IR. An expression produces `{kind: "expression", expression, at: "offer"}`. Graph edges for computed destinations carry `to: null` and the expression target in `dynamic`. Only literal destinations participate in static route checks and renaming.
+
+Use `@pause(first-meeting)` to name a reading boundary, or `~>` for an unnamed one. Names begin with a letter or underscore and may contain digits, dots and hyphens. Sibling names must be unique. For an explicit decision with a local result, use `@choose` and `@option` as described in [Reading](READING.md#explicit-decisions).
+
 The document profile includes headings, paragraphs, lists, quotes, code fences, inline code, emphasis, strong text, strikeout, links, images, rules, styled spans, and extension containers. Raw HTML is not an executable host node.
 
 ```inkdown
@@ -140,9 +145,32 @@ exports: [heading]
 @Panel({ label: 'embedded' })
 ```
 
-Effect bodies contain only `@do`, `@let`, `@call`, effect `@if`, and effect `@each`. They cannot contain JavaScript declarations, blocks, `import`, `export`, `await`, `yield`, or dynamic import. A source-position `@effect { ... }` is available for explicit ordered effects, primarily as a behavior-preserving migration target for compatibility dialects. Its presence makes that passage materialized so values before and after the effect retain source-order observations.
+Effect bodies contain `@do`, `@let`, `@const`, `@call`, effect `@if`, and effect `@each`. They cannot contain JavaScript declarations, blocks, `import`, `export`, `await`, `yield`, or dynamic import. A source-position `@effect { ... }` executes once when reached. Its presence does not change the evaluation of surrounding text or a view's callers.
 
-File YAML becomes static ESM linkage. Imports are visible to the primary initializer and passages; named exports must be definitely assigned directly in the primary environment and retain live-binding behavior. YAML linkage does not publish into a Story. JavaScript implementation belongs in an ordinary `.mjs`/`.js` module. Data/vendor builds reject module imports because they have no application module graph. Inkdown has no `@module` or `@script` escape hatch.
+### Local evaluation
+
+Inkdown normally recomputes prose when state changes. A `block` node in IR overrides the enclosing evaluation policy for its children and introduces a lexical scope.
+
+```inkdown
+@materialized {
+  Before the purchase you had {{ $coins }} coins.
+  @effect { @do $coins -= 2; }
+  You had {{ $coins }} left.
+  @reactive {Current balance {{ $coins }}}
+}
+```
+
+`@materialized` captures each expression on first reach, in source order. Its saved values survive a repaint, undo and restore. It never evaluates a future reading segment in advance. A nested `@reactive` region reevaluates its reads. Keep entry statements outside explicit reactive regions. Action declarations, buttons and bound controls can still handle reader input. Expression evaluation grants no permission to write story state.
+
+For example, `@view Card(x = $price) { {{x}}~>{{x}} }` normally reads the current price on both sides of the pause. Inside `@materialized { @Card() }`, the default is evaluated once when that call is reached. Both sides display the original price even if the price changes before the reader resumes.
+
+An `@if` with entry writes in either arm keeps its first branch. An `@each` with such writes keeps its first items and keys. This prevents a repaint from running a new entry effect. The check follows calls to local, imported and already published story views, including nested declarations and inserted `@children`. An unused view declaration or a button's deferred action leaves the enclosing condition reactive. Local bindings such as `@let label = item.name` also allow reactive updates. Calls or assignments in an initializer can have side effects, so the enclosing control keeps its first result.
+
+For example, if `@Gift()` runs `@do $coins += 1`, then `@if ($open) { @Gift() }` awards a coin only when `$open` is true on arrival. If `@Gift()` only displays a button, changing `$open` can show the button later.
+
+Generated ESM can inspect a linked story view through its static import. In data mode, pass the view as an ordinary property of `StoryOptions.imports[moduleId]` for the same behavior. Use [`defineView(fn, { entryEffects: true })`](EXTENSIONS.md) for handwritten views that can trigger one-shot effects. A host getter remains unread until the story uses it. If a view is hidden behind such a getter, wrap the controlling `@if` or `@each` in `@materialized` when that decision must stay fixed.
+
+File YAML becomes static ESM linkage. Imports are visible to the primary initializer and passages; named exports must be definitely assigned directly in the primary environment and retain live-binding behavior. YAML linkage does not publish into a Story. JavaScript implementation belongs in an ordinary `.mjs`/`.js` module. For data loading, supply `StoryOptions.imports[moduleId][localName]` for each declared dependency. The runtime does not resolve JS specifiers. See the [compiler example](../packages/compiler/README.md#module-boundaries). Inkdown has no `@module` or `@script` escape hatch.
 
 ## Portable JavaScript subset
 
@@ -169,11 +197,11 @@ Supported constructs include `set`/`put`, `print`, `if`/`else-if`/`else`, `displ
 
 Karlowe prose follows Harlowe's own markup profile rather than the Inkdown/Markdown profile. Newlines become semantic line breaks; adjacent backslashes join lines; `#` headings, `*`/`0.` nested lists, horizontal rules, modal aligners (`==>`, `<==`, `<==>`, and mixed `=><=` forms), collapsing whitespace, grave-delimited verbatim text, and Harlowe's bold/italic/emphasis/strong/strike/superscript marks retain their source meanings. Harlowe's equal-precedence `and`/`or`, documented comparison precedence, inferred comparisons, inferred `it` within simple logical chains, and one-based computed possessive access are lowered before reaching the shared expression runtime.
 
-Karlowe materializes a mounted passage in source order. Thus `(set:$x to 1)(print:$x)(set:$x to 2)(print:$x)` renders `12`; later unrelated state changes do not retroactively rewrite that materialized text. Reveal/repeat link bodies materialize when activated.
+Karlowe materializes a mounted passage in source order. For example, `(set:$x to 1)(print:$x)(set:$x to 2)(print:$x)` renders `12`. Later state changes preserve that text. Reveal/repeat link bodies materialize when activated. `(link-goto: "Continue", $next)` computes its decision target when the option is offered.
 
 Anonymous hooks are structural containers. `|name>[...]` and `[...]<name|` create instance-local semantic regions; `replace`, `append`, and `prepend` can target a `?name` reference. Presentation-only changer composition supports color, font, text-style, size, border and corner radius through renderer-neutral extension data. `?sidebar` is a host portal rather than a global DOM selector.
 
-Karlowe macro values use lexical capture. Assigning a callable to a `$` target publishes it into the transient Story registry; assigning to `_` retains it lexically. Closures remain transient. Serializable lexical slots are part of the continuation. A value macro may compute through temporary locals before `(output-data:)`, but its value phase cannot write `$` story state or consume effect-time randomness. A view macro renders its hook body through the same callable runtime; explicit source-position effects there keep normal materialized semantics.
+A macro assigned to `_name` is lexical. Assignment to `$name` stores a portable declaration reference and copies its referenced temporary inputs as JSON. Calls read `$` variables from the current Story. The declaration is resolved in its original passage, including after saving and loading on another page. Value macros can compute through local temporaries before `(output-data:)`, but cannot write state or draw randomness. View macro bodies keep normal materialized semantics. See [Karlowe compatibility](KARLOWE_COMPATIBILITY.md#macro-values-and-save-data).
 
 `enchant`, text/DOM queries, `click` target matching, scripts, arbitrary Harlowe macro bodies, and undocumented changer composition remain explicit errors. Host-owned operations such as portals and external navigation require an application callback. Karlowe does not recognize Inkdown directives. Built-in macro names follow Harlowe's ASCII-case-insensitive, internal-hyphen-optional lookup rule. Trusted build tooling can add portable lowerings through the caller-owned registry described in [Syntax and runtime extensions](EXTENSIONS.md); that is not a Harlowe runtime.
 
@@ -195,6 +223,10 @@ Karlowe macro values use lexical capture. Assigning a callable to a `$` target p
 
 Supported constructs include `set`/`run`, `print`, `if`/`elseif`/`else`, `include`, `button`/`link`, a basic `for-of`, basic checkbox binding, SugarCube wiki-link headers, and parser-level aliases such as `is`/`isnot`/`and`/`or`/`not`. Link and button bodies are effect-only; their portable subset includes nested conditional and `for-of` control flow. Alias words inside strings are not rewritten.
 
+`<<link "Go" $next>><</link>>` is a decision with an offered target. With an action body, `<<link "Go" $next>><<set $next to "End">><</link>>` stores `at: "after-action"` in the target. Activation runs the body and then resolves the destination in the same transaction. A failed route discards the write. A link with only an action and no destination remains a button.
+
+`<<checkbox "$answer" "no" "yes" autocheck>>` reads `$answer === "yes"` on every render and writes the appropriate string on change. The two bound values can both be truthy. A `control` node in IR accepts a renderer-defined control name, a read expression, option expressions and an action that accepts the changed value. The resulting view kind is `control:<name>`.
+
 Sugarcast prose likewise selects SugarCube markup rules: `!` headings, `*`/`#` nested lists, four-hyphen rules, blockquotes, triple-brace code, triple-quote and `<nowiki>` verbatim text, the six documented inline style pairs, C/TiddlyWiki/HTML comments, hard line breaks, SugarCube's whitespace-tolerant line continuations, `$$` escaping, and chained naked-variable property/index access. `<<=>>` and `<<->>` are both print aliases. These are represented as renderer-neutral content nodes; executable HTML and browser-owned wiki features remain outside the portable profile.
 
 Sugarcast also materializes in source order. Writes are explicit IR effect nodes, not hoisted entry code, so output before and after a write observes the corresponding state.
@@ -205,4 +237,4 @@ Range and C-style loops, `<<capture>>` shadowing, scripts, source-level `Macro.a
 
 ## Migration
 
-`gneh migrate` converts only constructs with a behavior-preserving Inkdown spelling. Source-order effects become `@effect` blocks. Compatibility-only interactions, controls, portals, and region changes still fail with `MIGRATION_UNREPRESENTABLE`; they are never emitted as false-success Inkdown. Migration means “same observable gneh semantics after lowering,” not “complete source-engine behavior preserved.”
+`gneh migrate` converts only constructs with a behavior-preserving Inkdown spelling. It wraps materialized passages in `@materialized` and emits source-order effects as `@effect` blocks. Interactions without a portable spelling, controls, portals and region changes fail with `MIGRATION_UNREPRESENTABLE`.

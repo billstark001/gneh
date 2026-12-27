@@ -1,4 +1,4 @@
-import type { Span } from '@gneh/core';
+import type { Span, TargetIR } from '@gneh/core';
 import { parseSugarExpression } from '@gneh/expression';
 import { splitWikiLink, type MarkupParser } from '@gneh/syntax';
 
@@ -30,20 +30,15 @@ export function linkArguments(source: string, parser: MarkupParser, start: numbe
   const label = wiki?.label ?? quoted!.value;
   const raw = wiki?.target ?? quoted!.rest.trim();
   const at = start + (wiki ? 2 + wiki.targetAt : source.lastIndexOf(raw));
-  let target: string | undefined;
-  let targetExpression: ReturnType<typeof sugarExpression>['ast'] | undefined;
+  let target: TargetIR | undefined;
   let targetSpan = parser.span(at, at + raw.length);
-  if (wiki && !/^[$_'"]/.test(raw)) target = raw;
+  if (wiki && !/^[$_'"]/.test(raw)) target = { kind: 'static', id: raw };
   else if (raw) {
-    try {
-      const parsed = sugarExpression(raw, targetSpan);
-      if (parsed.ast.type === 'Literal' && typeof parsed.ast.value === 'string') {
-        target = parsed.ast.value;
-        targetSpan = parser.span(at + 1, at + raw.length - 1);
-      } else targetExpression = parsed.ast;
-    } catch {
-      target = raw;
-    }
+    const expression = sugarExpression(raw, targetSpan);
+    if (expression.ast.type === 'Literal' && typeof expression.ast.value === 'string') {
+      target = { kind: 'static', id: expression.ast.value };
+      targetSpan = parser.span(at + 1, at + raw.length - 1);
+    } else target = { kind: 'expression', expression, at: 'after-action' };
   }
-  return { label, target, targetExpression, targetSpan };
+  return { label, target, targetSpan: target?.kind === 'static' ? targetSpan : undefined };
 }

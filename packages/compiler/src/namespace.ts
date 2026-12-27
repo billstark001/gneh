@@ -21,7 +21,9 @@ export function namespacePassage(input: PassageIR, passageIds: ReadonlyMap<strin
       else rewriteExpression(child);
   };
   walkNodes(passage.body, (node) => {
-    if (node.type === 'include' || node.type === 'navigation') node.target = passageIds.get(node.target) ?? node.target;
+    if (node.type === 'include') node.target = passageIds.get(node.target) ?? node.target;
+    if (node.type === 'navigation' && node.target.kind === 'static')
+      node.target.id = passageIds.get(node.target.id) ?? node.target.id;
   });
   rewriteExpression(passage.body);
   return passage;

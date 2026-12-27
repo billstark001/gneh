@@ -30,7 +30,35 @@ GNEH distinguishes these concepts:
 - A **PassageSet** is the keyed default export of a source module and the value combined by ordinary JavaScript or TypeScript application code.
 - The **Story-global registry** is a transient per-`Story` registry populated by dialect publication operations. It is neither the ESM namespace nor persistent story state.
 
-The runtime product remains the existing Fragment and callable IR. This decision does not introduce a second runtime Fragment model or a `.gneh` manifest language.
+## One representation per source module
+
+ABI 2 preserves each source file through parsing, analysis and instantiation.
+
+```ts
+interface ModuleIR {
+  id: string;
+  primary?: PassageIR;
+  imports: ImportIR[];
+  exports: ExportIR[];
+  metadata: Metadata;
+  setup: string[];
+  passages: PassageIR[];
+}
+
+interface StoryIR {
+  abi: typeof ABI_VERSION;
+  entry: string;
+  state: State;
+  metadata: Metadata;
+  modules: ModuleIR[];
+}
+```
+
+`parseSource` returns one module and diagnostics. `compileProject` preserves input order in `story.modules`, rejects duplicate module IDs and resolves static references across the project. `getPassages(story)` derives the route list. The module table is authoritative for setup, ownership and linkage.
+
+`instantiateModule(module, imports, cells)` from `@gneh/runtime/compiler` produces the same branded `PassageSet` for generated ESM and interpreted data. It evaluates the optional primary initializer once, bridges named live exports where supplied, links each passage to its lexical parent and attaches the file’s setup plan. An initializer-only module yields an empty set. Handwritten JS composes these results using `definePassages`.
+
+For `new Story(storyIR, options)` the host supplies `options.imports[module.id][binding.local]`. No JS specifier is fetched. Each declared slot must exist before any initializer executes. Plain values with a known use-site phase are checked then. Getters preserve native cycles and are checked on access. Story-global `bindings` serve application capabilities only. Supplying imports to an already linked `PassageSet` is an error.
 
 ## Source-file structure
 
@@ -47,7 +75,7 @@ passage body
 
 The YAML block must be absent or be the first effective source construct. A byte-order mark, whitespace, and comments may precede it; no declaration, prose, or passage header may do so. Only one YAML block is allowed, and passage-level YAML front matter is removed.
 
-The headerless region after YAML and before the first `::` is parsed with the file's body dialect as the `primary` initialization region. It is evaluated once per ESM module instance. It uses the ordinary passage grammar and lexical-environment machinery but is not a navigable passage and is not included in the default `PassageSet`.
+The headerless region after YAML and before the first `::` is parsed with the file's body dialect as the `primary` initialization region. It runs once per module instance. Native ESM imports share that instance. Constructing a Story directly from JSON creates a fresh instance for each module. It uses the ordinary passage grammar and lexical-environment machinery but is not a navigable passage and is not included in the default `PassageSet`.
 
 The `primary` region has no current Story or mounted Fragment. It may:
 
@@ -137,13 +165,11 @@ The singular field name `setup` denotes an ordered initialization plan. Its valu
 setup: [Definitions, Widgets]
 ```
 
-After a Story has installed its initial or restored state, host bindings, runtime extensions, and empty transient registry, it evaluates the selected setup passages immediately and before mounting the entry passage. The same setup plan runs when a Story is newly created, reset, or loaded; it does not run on ordinary navigation.
+`StoryOptions.initialize(state)` can populate initial world data on start and reset. Loading starts from saved state and skips this callback.
 
-A setup passage has Story context but no visible renderer host. Its declarations and source-order effects are evaluated, `$` writes are allowed, and Story-global publication works normally. Render output is discarded, interactions are not mounted, and navigation from setup is an error. If a published callable captures the setup passage's scoped temporary environment, that environment remains alive through the published closure.
+Before the first mount on start, reset or load, setup passages install transient registrations against the current read-only state. A setup passage may declare local values and publish closures that capture them. Its output is discarded. Navigation, state mutation and reading boundaries during setup are errors. If installation fails, the enclosing operation discards the candidate world and all staged registrations.
 
-The complete setup plan executes as one staged initialization transaction. If any setup passage fails, its state writes and registry publications, and those of earlier setup passages in the same plan, do not commit; Story construction, reset, or load reports the failure.
-
-Setup execution order is deterministic: entries in one `setup` array run from left to right, and `definePassages` concatenates inherited plans in the order in which input PassageSets are supplied. Explicit setup entries added by a `definePassages` options object follow the inherited entries. Duplicate setup passage identities are errors rather than repeated execution.
+Each `setup` array runs from left to right. `definePassages` concatenates inherited setup plans in argument order. `definePassageSet({ passages, setup })` appends explicit setup entries. Repeated passage identities are errors.
 
 Every setup reference must resolve to a passage in the resulting PassageSet. File YAML may reference only passages from its own source module; application composition may select any passage present after its inputs have been combined.
 
@@ -161,7 +187,7 @@ YAML normally does not declare whether an import is a value, view, effect, passa
 - a navigation target expects a passage; and
 - `definePassages` expects passages or PassageSets.
 
-Handwritten modules use the same public definitions as generated modules, such as `defineView`, `defineAction`, `defineValue`, `definePassage`, and `definePassages`. An unbranded JavaScript function is ambiguous and must be adapted explicitly. Compiler-generated modules for all three dialects use these same definitions, so their kinds require no separate YAML annotation.
+Ordinary pure JS functions can be called directly in expressions. Use `defineValue` for read-only Story context, `defineView` for reusable rendered content and `defineAction` for synchronous world changes. The compiler records an imported callable’s required `view` or `effect` phase on `ImportIR.phase`. Unknown external types remain linkable. Conflicting uses of a known binding receive a diagnostic. The runtime validates imported callable brands and phases.
 
 ## Twee headers define passages and routes
 
@@ -237,36 +263,16 @@ A source such as:
 Card body.
 ```
 
-generates the equivalent of:
+generates an ESM module equivalent to the following code. Here `moduleIR` stands for the embedded module data.
 
 ```ts
-const Start: Passage = definePassage({
-  id: 'Start',
-  name: 'Start',
-  tags: ['start'],
-  metadata: { title: 'Welcome' },
-  // compiled body IR
-});
+import { instantiateModule } from '@gneh/runtime/compiler';
 
-const __passage1: Passage = definePassage({
-  id: 'EnemyCard',
-  name: 'Card',
-  metadata: {},
-  // compiled body IR
-});
-
-const passages = definePassageSet({
-  passages: {
-    Start,
-    EnemyCard: __passage1,
-  },
-  setup: [],
-} satisfies PassageSetDefinition);
-
+const passages = instantiateModule(moduleIR);
 export default passages;
 ```
 
-Generated JavaScript omits TypeScript annotations and `satisfies`, but retains the `definePassageSet` call for branding, freezing, key/ID validation, and diagnostics. Passage names which are not safe JavaScript identifiers use compiler-owned local names and quoted object keys.
+The returned set contains `Start` and `EnemyCard`. The latter preserves the display name `Card`. Generated bindings use compiler-owned names so authored identifiers cannot shadow helper variables.
 
 `definePassages` and `definePassageSet` are ordinary pure JavaScript functions, not compiler macros. `definePassages` composes passages, keyed records, and existing PassageSets. `definePassageSet` adds an explicit setup plan without reserving any possible passage ID in a keyed record:
 
@@ -301,13 +307,13 @@ export default definePassageSet({
 });
 ```
 
-Project composition may live in any ordinary `.js`, `.mjs`, `.ts`, or `.tsx` file. `index.gneh.ts` is only an optional naming convention. `defineStory` is likewise an ordinary typed function and may receive the composed PassageSet, entry, state, story metadata, and host bindings in normal application code. The PassageSet already carries its setup plan.
+Project composition may live in any ordinary `.js`, `.mjs`, `.ts`, or `.tsx` file. `index.gneh.ts` is only an optional naming convention. Construct `new Story(passages, { entry, state, bindings })` in ordinary application code. The PassageSet already carries its setup plan.
 
 This decision does not add a core glob macro. A host may use an explicit facility such as Vite's `import.meta.glob`; tooling may statically understand common direct-import and `definePassages` forms without making static analyzability a runtime correctness requirement.
 
 ## The `primary` environment and generated module order
 
-The `primary` initializer is the module lexical parent of declarations made directly within it. It is not the lexical parent of declarations created later inside passage evaluation.
+The `primary` environment is the lexical parent of this module’s passages. Each mount gets its own local scope. Bindings inherited from the module keep their module lifetime.
 
 Generated ESM is organized conceptually as follows:
 
@@ -324,9 +330,7 @@ Although ESM imports and exports are statically linked, this textual organizatio
 
 ## Persistent scoped temporary variables
 
-A `_` binding is a persistent, scoped temporary variable. "Persistent" here means that its value outlives the statement or render which created it; it does not mean that it is part of a save file. Its owner may be a module, capture, lexical block, callable invocation, or mounted Fragment according to the dialect and construct. The binding remains alive while its owning scope or any mounted Fragment, callable closure, Story-global registration, module export, or other reachable value still references that scope. It may be collected once the scope has no remaining references. A Fragment-owned scope therefore normally becomes collectible after unmount and after every closure or registration which captured it has also been released.
-
-`_` bindings are not serialized, restored, or rewound by default. `$` state remains the JSON-safe Story state used for transactions, history, undo/redo, and saves. Module lexical bindings have ordinary ESM lifetime. Authors use an explicit GNEH persistence API when a different lifetime must participate in save/load.
+A `_` binding belongs to a module, capture, lexical block, invocation or mount according to the dialect and construct. Reachable closures retain their environment. JSON values in resumable mounted scopes participate in snapshots, history and saves. Module cells, transient host objects and live closures stay outside the saved data. Native authors use `ctx.slot` for persistent mount data and `ctx.local` for transient resources.
 
 The dialects deliberately choose different scope owners and callable environment chains.
 
@@ -497,13 +501,13 @@ An unnamed unbounded view in `primary` has the contextual name `primary` and is 
 
 Karlowe provides `(view:)` as its direct view-declaration macro. An explicit target carries its sigil:
 
-- a `$` target registers the callable in the current Story-global registry;
+- a `$` target stores a validated declaration reference and JSON captures in Story state,
 - an `_` target creates a lexical temporary binding; and
 - an omitted target uses the nearest stable contextual name, including `primary` in the initializer or a passage name in a passage.
 
-Bounded views use an attached hook. Unbounded views consume the current container. A stable unbounded callable created in `primary` is emitted as an ESM named export; runtime `$` registration and lexical `_` binding retain their normal Karlowe meanings.
+Bounded views use an attached hook. Unbounded views consume the current container. A stable unbounded callable created in `primary` is emitted as an ESM named export; `$` state assignment and lexical `_` binding retain their normal Karlowe meanings.
 
-Karlowe `(macro:)` remains available for value and view-producing callables. Macros and direct views both capture their definition lexical environment.
+Karlowe `(macro:)` remains available for value and view-producing callables. Lexical macros and views retain the live definition environment. A persisted callable refers to its owning passage, declaration ID and declared JSON captures. Loading resolves the declaration against the installed work.
 
 ## The Story-global registry is transient
 
@@ -511,7 +515,7 @@ Story-global publication is scoped to one `Story` instance. It never mutates a p
 
 Registry writes produced by an evaluation or render are staged and commit only if that evaluation or render succeeds. Committing a registration does not itself trigger another render. A later committed registration of the same name replaces the earlier registration; development tooling should report suspicious replacements. A registration remains present if a later render no longer enters the branch which created it. Undo and redo do not rewind the registry.
 
-Story reset, Story replacement, load, or Story disposal clears the transient registry. Save data never serializes authored callable objects, closure environments, executable source, module lexical state, or captured temporary values.
+Story reset, Story replacement, load, or Story disposal clears the transient registry. Save data contains JSON, including explicit declaration references and captures. Executable source, live closure objects and module lexical state stay outside it.
 
 Loading proceeds conceptually as follows:
 
@@ -523,8 +527,6 @@ Loading proceeds conceptually as follows:
 6. render the restored passage.
 
 Authors who rely on conditional or render-time publication must recreate those registrations through application setup or deterministic rendering after load.
-
-An optional non-executable compatibility record may contain only the published name, registration phase, stable declaration identity when one exists, and a digest of the capture shape. It contains neither capture values nor executable representation.
 
 ## Name resolution and collisions
 
@@ -555,7 +557,7 @@ The harness can:
 - observe persistent state, scoped temporary state, route navigation, and Story-global registrations; and
 - exercise module initialization and save/load boundaries.
 
-The repository conformance harness stores these executable cases as Markdown in `packages/conformance/cases`. A JSON options fence supplies initial state and an ordered operation sequence; optional final assertions expose Story state, current route, and Story-global registration names alongside exact XML or text renderer output. Static generated-ESM linkage remains in compiler-owned tests, while the conformance package owns the language/runtime boundary.
+The repository conformance harness stores these executable cases as Markdown in `packages/conformance/cases`. A JSON options fence supplies initial state and an ordered operation sequence; optional final assertions expose Story state, current route, and Story-global registration names alongside exact XML or text renderer output. Each compiled case runs from serialized StoryIR and from an imported ESM module. The harness compares intermediate projections and observable state after every operation. Compiler tests also cover import cycles and live bindings.
 
 The conformance matrix covers passage identity, view and action parameters, dialect-specific scope ownership, lexical capture, bounded and unbounded declarations, automatic Inkdown publication, setup-plan ordering and rollback, conditional registration, collision behavior, failure rollback, navigation arguments, and save/load reconstruction.
 
@@ -575,7 +577,7 @@ Equivalent shared-IR programs must produce the same canonical structure and obse
 - The `primary` region provides ESM-like module initialization, mutable lexical state, stable named exports, and no implicit Story context.
 - Inkdown unbounded views and named actions are useful without hoisting: they automatically export from `primary` or publish at the end of a runtime container.
 - Anonymous Inkdown actions remain unsupported.
-- Scoped `_` variables persist for the lifetime of their reachable scope but remain outside saves and undo/redo unless an explicit API says otherwise.
+- Resumable lexical scopes retain their JSON values in saves and history. Module variables retain their ordinary JS lifetime.
 - Sugarcast capture scope and Karlowe/Inkdown lexical scope remain observably different.
 - Dynamic Story publication remains expressive but deliberately transient and non-serializable.
 - `.twee` remains a preserved interchange format but is no longer an ambiguous project source extension.

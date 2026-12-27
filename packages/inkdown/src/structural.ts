@@ -1,12 +1,73 @@
-import type { StoryNode } from '@gneh/core';
+import type { StoryNode, EvaluationMode } from '@gneh/core';
 import { parseIterationClause } from '@gneh/expression';
 import { balanced, splitTopLevel, type MarkupParser, type ReadResult, type SpecialReader } from '@gneh/syntax';
 import { balancedMarkup } from './delimiters.js';
+import { spaces } from './directive-utils.js';
 
-const spaces = (source: string, start: number) => {
-  while (/\s/.test(source[start] ?? '')) start++;
-  return start;
-};
+export function readBlock(
+  parser: MarkupParser,
+  source: string,
+  index: number,
+  base: number,
+  inline: boolean,
+  cursor: number,
+  evaluation: EvaluationMode,
+): ReadResult {
+  if (source[cursor] !== '{') parser.error('BLOCK_BODY', `@${evaluation} requires a body.`, base + cursor);
+  const body = balancedMarkup(source, cursor);
+  const children = parser.children(body.content, base + body.start, inline);
+  const span = parser.span(base + index, base + body.end);
+  return { nodes: [{ type: 'block', evaluation, children, span }], end: body.end, block: !inline };
+}
+
+export function readChoice(
+  parser: MarkupParser,
+  source: string,
+  index: number,
+  base: number,
+  inline: boolean,
+  cursor: number,
+  name?: string,
+): ReadResult {
+  if (source[cursor] !== '{')
+    parser.error('CHOOSE_BODY', '@choose requires an optional result name and a body.', base + cursor);
+  const body = balancedMarkup(source, cursor);
+  const children = parser.children(body.content, base + body.start, inline);
+  let end = body.end;
+  let empty: StoryNode[] = [];
+  const tail = /^\s*@else\b\s*/.exec(source.slice(end));
+  if (tail) {
+    const next = end + tail[0].length;
+    if (source[next] !== '{') parser.error('ELSE_BODY', '@else requires a body.', base + next);
+    const fallback = balancedMarkup(source, next);
+    empty = parser.children(fallback.content, base + fallback.start, inline);
+    end = fallback.end;
+  }
+  const span = parser.span(base + index, base + end);
+  return { nodes: [{ type: 'select', name, children, empty, span }], end, block: !inline };
+}
+
+export function readOption(
+  parser: MarkupParser,
+  source: string,
+  index: number,
+  base: number,
+  cursor: number,
+): ReadResult {
+  if (source[cursor] !== '(') parser.error('OPTION_ARGS', '@option requires a value expression.', base + cursor);
+  const args = balanced(source, cursor);
+  const parts = splitTopLevel(args.content);
+  if (!parts[0] || parts.length > 2 || parts[1] === '')
+    parser.error('OPTION_ARGS', 'Use @option(value) or @option(value, enabled).', base + cursor);
+  const value = parser.expr(parts[0], base + args.start + args.content.indexOf(parts[0]));
+  const enabled = parts[1] ? parser.expr(parts[1], base + args.start + args.content.lastIndexOf(parts[1])) : undefined;
+  const start = spaces(source, args.end);
+  if (source[start] !== '{') parser.error('OPTION_LABEL', '@option requires a label.', base + start);
+  const body = balancedMarkup(source, start);
+  const children = parser.linkLabel(body.content, base + body.start);
+  const span = parser.span(base + index, base + body.end);
+  return { nodes: [{ type: 'option', value, enabled, children, span }], end: body.end, block: true };
+}
 
 export function readConditional(
   parser: MarkupParser,

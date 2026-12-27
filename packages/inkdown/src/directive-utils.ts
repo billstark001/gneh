@@ -42,3 +42,55 @@ export function declarationPosition(
   if (parser.nesting > 1 || inline)
     parser.error('DECLARATION_POSITION', `@${token.name} is a top-level declaration.`, base + token.start);
 }
+
+export const spaces = (source: string, start: number) => {
+  let index = start;
+  while (/\s/.test(source[index] ?? '')) index++;
+  return index;
+};
+
+const reservedBindings = new Set([
+  'await',
+  'break',
+  'case',
+  'catch',
+  'class',
+  'const',
+  'continue',
+  'debugger',
+  'default',
+  'delete',
+  'do',
+  'else',
+  'export',
+  'extends',
+  'false',
+  'finally',
+  'for',
+  'function',
+  'if',
+  'import',
+  'in',
+  'instanceof',
+  'let',
+  'new',
+  'null',
+  'return',
+  'static',
+  'super',
+  'switch',
+  'this',
+  'throw',
+  'true',
+  'try',
+  'typeof',
+  'var',
+  'void',
+  'while',
+  'with',
+  'yield',
+]);
+
+export const isHostBindingName = (name: string) => /^[A-Za-z][\w$]*$/.test(name) && !reservedBindings.has(name);
+
+export const isResultBindingName = (name: string) => !reservedBindings.has(name);

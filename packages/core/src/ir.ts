@@ -2,7 +2,7 @@ import type { Diagnostic, Span } from './errors.js';
 import type { Json, State } from './json.js';
 import type { BindingPattern, ExpressionNode } from 'pure-expr';
 
-export const ABI_VERSION = 1 as const;
+export const ABI_VERSION = 2 as const;
 
 export interface Expression {
   ast: ExpressionNode;
@@ -19,18 +19,35 @@ export interface ValueCallableBodyIR {
   result: Expression;
 }
 
-export interface CallableIR {
+interface CallableDeclaration {
+  /** Unique within the owning passage, independent of source file and prose offsets. */
   id: string;
-  phase: CallablePhase;
-  capture: 'lexical' | 'story';
+  capture: 'lexical' | { kind: 'story'; names: string[] };
   name?: string;
   params: BindingPattern[];
-  body: StoryNode[] | EffectNode[] | ValueCallableBodyIR;
   source: string;
   span: Span;
   /** Unbounded declarations escape only after their source-order declaration runs. */
   escape?: 'publish' | 'export';
 }
+
+export type CallableIR = CallableDeclaration &
+  (
+    | { phase: 'value'; body: ValueCallableBodyIR }
+    | { phase: 'view'; body: StoryNode[] }
+    | { phase: 'effect'; body: EffectNode[] }
+  );
+
+/**
+ * Portable instance of a story-captured declaration. The declaration remains in the installed work.
+ * Lexically captured closures have no JSON representation.
+ */
+export type CallableReference = {
+  readonly kind: 'gneh.callable-ref';
+  readonly passage: string;
+  readonly declaration: string;
+  readonly captures: State;
+};
 
 export type CallableCalleeIR =
   | { type: 'binding'; name: string }
@@ -52,13 +69,14 @@ export type EffectNode =
       target: Extract<ExpressionNode, { type: 'Identifier' | 'MemberExpression' }>;
       callable: CallableIR;
     }
-  | { type: 'publish-callable'; name: string; callable: CallableIR }
   | { type: 'call'; call: CallableCallIR };
 
 export interface ImportIR {
   source: string;
   imported: string;
   local: string;
+  /** Use-site contract inferred by the compiler for explicit callable imports. */
+  phase?: InvocationPhase;
 }
 
 export type Dialect = 'inkdown' | 'karlowe' | 'sugarcast';
@@ -66,6 +84,13 @@ export type Dialect = 'inkdown' | 'karlowe' | 'sugarcast';
 export type Metadata = Record<string, Json>;
 
 export type NavigationIntent = 'reference' | 'decision';
+
+/** Dynamic destinations preserve their navigation intent and evaluation point. */
+export type TargetIR =
+  | { kind: 'static'; id: string }
+  | { kind: 'expression'; expression: Expression; at: 'offer' | 'after-action' };
+
+export type EvaluationMode = 'reactive' | 'materialized';
 
 export type ReadingRole = 'unit' | 'prefix' | 'attached';
 
@@ -109,6 +134,9 @@ export type ContentKind =
 
 export type StoryNode =
   | { type: 'text'; value: string; span: Span }
+  | { type: 'block'; evaluation: EvaluationMode; children: StoryNode[]; span: Span }
+  | { type: 'select'; name?: string; children: StoryNode[]; empty: StoryNode[]; span: Span }
+  | { type: 'option'; value: Expression; enabled?: Expression; children: StoryNode[]; span: Span }
   | { type: 'content'; kind: ContentKind; attrs: Metadata; children: StoryNode[]; span: Span }
   | { type: 'effect'; effects: EffectNode[]; span: Span }
   | {
@@ -121,7 +149,6 @@ export type StoryNode =
       span: Span;
     }
   | { type: 'join'; span: Span }
-  | { type: 'decision-gate'; start?: boolean; span: Span }
   | { type: 'value'; expression: Expression; span: Span }
   | { type: 'if'; test: Expression; yes: StoryNode[]; no: StoryNode[]; span: Span }
   | {
@@ -136,7 +163,7 @@ export type StoryNode =
   | {
       type: 'navigation';
       intent: NavigationIntent | 'default';
-      target: string;
+      target: TargetIR;
       targetSpan?: Span;
       props?: Expression;
       action?: CallableCallIR;
@@ -172,7 +199,7 @@ export type StoryNode =
     }
   | {
       type: 'control';
-      control: 'select' | 'checkbox';
+      control: string;
       action: CallableCallIR;
       value: Expression;
       options: Expression[];
@@ -205,8 +232,8 @@ export interface PassageIR {
   source: string;
   span: Span;
   body: StoryNode[];
-  /** Reactive documents recompute from state; materialized documents memoize source-order evaluation per mount. */
-  evaluation: 'reactive' | 'materialized';
+  /** Default for this passage. A nested block may override it locally. */
+  evaluation: EvaluationMode;
   constants: Record<string, Expression>;
   capabilities: string[];
 }
@@ -216,8 +243,7 @@ export interface StoryIR {
   entry: string;
   state: State;
   metadata: Metadata;
-  passages: PassageIR[];
-  setup?: string[];
+  modules: ModuleIR[];
 }
 
 export interface ParsedPassage {
@@ -230,9 +256,8 @@ export interface ParsedPassage {
 }
 
 export interface ParseResult {
-  passages: PassageIR[];
+  module: ModuleIR;
   diagnostics: Diagnostic[];
-  module?: SourceModuleIR;
 }
 
 export interface ExportIR {
@@ -241,7 +266,9 @@ export interface ExportIR {
 }
 
 /** File-level linkage and initialization. The primary initializer is never a route. */
-export interface SourceModuleIR {
+export interface ModuleIR {
+  id: string;
+  passages: PassageIR[];
   metadata: Metadata;
   imports: ImportIR[];
   exports: ExportIR[];
@@ -249,6 +276,7 @@ export interface SourceModuleIR {
   primary?: PassageIR;
 }
 
-export interface CompileResult extends ParseResult {
+export interface CompileResult {
   story: StoryIR;
+  diagnostics: Diagnostic[];
 }

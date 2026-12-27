@@ -10,6 +10,8 @@ export * from './json.js';
 
 export * from './ir.js';
 
+export * from './structure.js';
+
 export * from './view.js';
 
 export * from './scope.js';

@@ -32,7 +32,7 @@ test('dialect frontends do not expose aliases or interpret Inkdown directives', 
   for (const dialect of ['karlowe', 'sugarcast']) {
     const result = compiled('@action change { $value = 2; }\n@if ($value) { changed }', dialect);
     assert.equal(
-      result.passages[0].body.some((node) => node.type === 'callable'),
+      result.story.modules[0].passages[0].body.some((node) => node.type === 'callable'),
       false,
     );
     assert.match(text(new Story(result.story).view), /@action/);
@@ -40,7 +40,7 @@ test('dialect frontends do not expose aliases or interpret Inkdown directives', 
 });
 
 test('bare complex sigil expressions and explicit interpolation have the same semantic AST', () => {
-  const p = compiled('$players[0]?.name {{ $players[0]?.name }}').passages[0];
+  const p = compiled('$players[0]?.name {{ $players[0]?.name }}').story.modules[0].passages[0];
   const nodes = p.body[0].children.filter((n) => n.type === 'value');
   assert.deepEqual(nodes[0].expression.ast, nodes[1].expression.ast);
   assert.notDeepEqual(nodes[0].expression.span, nodes[1].expression.span);
@@ -59,7 +59,7 @@ imports:
   ./helpers.mjs: [helper]
 ---
 :: Start [start]
-{{ helper() }}`).passages[0];
+{{ helper() }}`).story.modules[0].passages[0];
   const call = passage.body[0].children.find((node) => node.type === 'value').expression.ast;
   assert.deepEqual(call.callee, { type: 'Identifier', name: 'helper' });
 });
@@ -111,7 +111,7 @@ Here
 There`;
   for (const dialect of ['inkdown', 'karlowe', 'sugarcast']) {
     const result = compiled(source, dialect);
-    assert.deepEqual(result.passages[1].metadata.state, { coins: 10 });
+    assert.deepEqual(result.story.modules[0].passages[1].metadata.state, { coins: 10 });
     assert.deepEqual(result.story.state, {});
     assert.deepEqual(compiled(source, dialect, { state: { coins: 1 } }).story.state, { coins: 1 });
   }
@@ -181,7 +181,7 @@ test('unknown compatibility macros lower to declared runtime extension invocatio
       [],
     );
     let invocation;
-    walkNodes(result.passages[0].body, (node) => {
+    walkNodes(result.story.modules[0].passages[0].body, (node) => {
       if (node.type === 'invoke') invocation = node;
     });
     assert.equal(invocation.type, 'invoke');
@@ -333,7 +333,7 @@ test('migration pretty-printer preserves supported observable behavior', () => {
 :: End
 Done`;
   const parsed = compiled(old, 'sugarcast', { state: { hp: 2 } });
-  const native = toInkdown(parsed.passages);
+  const native = toInkdown(parsed.story.modules[0].passages);
   const a = new Story(parsed.story).start(),
     b = story(native, 'inkdown', { state: { hp: 2 } });
   assert.equal(text(a.view).replace(/\s/g, ''), text(b.view).replace(/\s/g, ''));
@@ -341,7 +341,7 @@ Done`;
 
 test('migration spells compatibility effects as Inkdown effects', () => {
   const parsed = compiled('(print: $hp)(set: $hp to 2)(print: $hp)', 'karlowe', { state: { hp: 1 } });
-  const native = toInkdown(parsed.passages);
+  const native = toInkdown(parsed.story.modules[0].passages);
   const original = new Story(parsed.story);
   original.start();
   assert.match(native, /@effect[\s\S]*@do \(\$hp = 2\)/);

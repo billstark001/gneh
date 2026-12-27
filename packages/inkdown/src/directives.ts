@@ -1,4 +1,4 @@
-import type { StoryNode } from '@gneh/core';
+import { safeKey, type StoryNode } from '@gneh/core';
 import { type BindingPattern, type ExpressionNode } from '@gneh/expression';
 import {
   balanced,
@@ -10,8 +10,8 @@ import {
 } from '@gneh/syntax';
 import { parseEffects } from './effects.js';
 import { balancedMarkup } from './delimiters.js';
-import { paramsAt } from './directive-utils.js';
-import { readConditional, readLoop, readRegion } from './structural.js';
+import { paramsAt, isHostBindingName, isResultBindingName, spaces } from './directive-utils.js';
+import { readConditional, readLoop, readRegion, readChoice, readOption, readBlock } from './structural.js';
 
 export interface InkdownMacroToken {
   name: string;
@@ -21,12 +21,6 @@ export interface InkdownMacroToken {
 }
 
 export type InkdownLowerings = MacroLoweringRegistry<InkdownMacroToken>;
-
-const spaces = (source: string, start: number) => {
-  let index = start;
-  while (/\s/.test(source[index] ?? '')) index++;
-  return index;
-};
 
 function argumentsAt(
   source: string,
@@ -48,50 +42,6 @@ function argumentsAt(
     end: group.end,
   };
 }
-
-const reservedBindings = new Set([
-  'await',
-  'break',
-  'case',
-  'catch',
-  'class',
-  'const',
-  'continue',
-  'debugger',
-  'default',
-  'delete',
-  'do',
-  'else',
-  'export',
-  'extends',
-  'false',
-  'finally',
-  'for',
-  'function',
-  'if',
-  'import',
-  'in',
-  'instanceof',
-  'let',
-  'new',
-  'null',
-  'return',
-  'static',
-  'super',
-  'switch',
-  'this',
-  'throw',
-  'true',
-  'try',
-  'typeof',
-  'var',
-  'void',
-  'while',
-  'with',
-  'yield',
-]);
-
-const isHostBindingName = (name: string) => /^[A-Za-z][\w$]*$/.test(name) && !reservedBindings.has(name);
 
 function readLine(source: string, start: number): { text: string; end: number } {
   const newline = source.indexOf('\n', start);
@@ -246,8 +196,7 @@ export function createInkdownLowerings(): InkdownLowerings {
     };
   });
   registry.register('effect', ({ node: token, parser, source, base, inline }) => {
-    parser.evaluation = 'materialized';
-    let cursor = token.argsStart;
+    const cursor = token.argsStart;
     if (source[cursor] !== '{') parser.error('EFFECT_BODY', '@effect requires a body.', base + cursor);
     const body = balanced(source, cursor, 'js');
     return {
@@ -266,6 +215,17 @@ export function createInkdownLowerings(): InkdownLowerings {
     nodes: [{ type: 'children', span: parser.span(base + token.start, base + token.headEnd) }],
     end: token.headEnd,
   }));
+  registry.register('pause', ({ node: token, parser, source, base, inline }) => {
+    const match = /^\(\s*([A-Za-z_][\w.-]*)\s*\)/.exec(source.slice(token.argsStart));
+    if (!match) parser.error('SUSPEND_ID', 'Use @pause(name) with a stable identifier.', base + token.argsStart);
+    const end = token.argsStart + match![0].length;
+    const span = parser.span(base + token.start, base + end);
+    return {
+      nodes: [{ type: 'suspend', id: match![1], purpose: 'reading', resume: { type: 'manual' }, span }],
+      end,
+      block: !inline,
+    };
+  });
   registry.register('if', ({ node: token, parser, source, base, inline, lowerings }) =>
     readConditional(
       parser,
@@ -282,6 +242,34 @@ export function createInkdownLowerings(): InkdownLowerings {
   );
   registry.register('region', ({ node: token, parser, source, base, inline }) =>
     readRegion(parser, source, token.start, base, inline, token.argsStart),
+  );
+  registry.register(['materialized', 'reactive'], ({ node: token, parser, source, base, inline }) =>
+    readBlock(
+      parser,
+      source,
+      token.start,
+      base,
+      inline,
+      token.argsStart,
+      token.name === 'reactive' ? 'reactive' : 'materialized',
+    ),
+  );
+  registry.register('choose', ({ node: token, parser, source, base, inline }) => {
+    const name = /^[A-Za-z_][\w$]*/.exec(source.slice(token.argsStart))?.[0];
+    if (name && !isResultBindingName(name))
+      parser.error('CHOOSE_NAME', 'Expected a lexical binding name.', base + token.argsStart);
+    return readChoice(
+      parser,
+      source,
+      token.start,
+      base,
+      inline,
+      spaces(source, token.argsStart + (name?.length ?? 0)),
+      name && safeKey(name),
+    );
+  });
+  registry.register('option', ({ node: token, parser, source, base }) =>
+    readOption(parser, source, token.start, base, token.argsStart),
   );
   return registry;
 }

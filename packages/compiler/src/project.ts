@@ -3,19 +3,23 @@ import {
   ABI_VERSION,
   GnehError,
   assertJson,
+  bindingNames,
   type CallableIR,
   type CompileResult,
   type Diagnostic,
   type Dialect,
   type EffectNode,
   type ImportIR,
+  type CallablePhase,
+  type InvocationPhase,
+  type ModuleIR,
+  type StoryIR,
   type Metadata,
   type ParseResult,
   type PassageIR,
   type Span,
   type State,
   type StoryNode,
-  type ValueCallableBodyIR,
 } from '@gneh/core';
 import { mergeMetadata } from '@gneh/source';
 import { validateModuleLinkage } from './module-linkage.js';
@@ -37,7 +41,6 @@ export interface CompileOptions {
   entry?: string;
   state?: State;
   live?: boolean;
-  mode?: 'esm' | 'vendor';
   metadata?: Metadata;
   /** Explicitly registered authoring frontends. */
   dialects?: readonly DialectFrontend[];
@@ -61,13 +64,24 @@ export function parseSource(
   dialect?: Dialect,
   options: { dialects?: readonly DialectFrontend[] } = {},
 ): ParseResult {
+  const parsed = parseModule(source, file, dialect, options.dialects);
+  validateModuleBodies(parsed.module, parsed.diagnostics, new Set(parsed.module.passages.map((p) => p.id)));
+  return parsed;
+}
+
+function parseModule(
+  source: string,
+  file: string,
+  dialect: Dialect | undefined,
+  dialects?: readonly DialectFrontend[],
+): ParseResult {
   const selected = dialect ?? detectDialect(file);
   if (!selected)
     throw new GnehError(
       'SOURCE_EXTENSION',
       `No native GNEH dialect owns ${JSON.stringify(file)}; select a dialect explicitly or use a native extension.`,
     );
-  const frontend = options.dialects?.find((candidate) => candidate.dialect === selected);
+  const frontend = dialects?.find((candidate) => candidate.dialect === selected);
   if (!frontend)
     throw new GnehError(
       'DIALECT_NOT_CONFIGURED',
@@ -81,13 +95,13 @@ export function parseSource(
 /** Walk markup wherever it is declared, including views created by custom macro effects. */
 export function walkNodes(nodes: StoryNode[], fn: (node: StoryNode) => void): void {
   function callable(value: CallableIR): void {
-    if (value.phase === 'view') visit(value.body as StoryNode[]);
-    else if (value.phase === 'effect') effects(value.body as EffectNode[]);
-    else effects((value.body as ValueCallableBodyIR).effects);
+    if (value.phase === 'view') visit(value.body);
+    else if (value.phase === 'effect') effects(value.body);
+    else effects(value.body.effects);
   }
   function effects(list: EffectNode[]): void {
     for (const effect of list) {
-      if (effect.type === 'assign-callable' || effect.type === 'publish-callable') callable(effect.callable);
+      if (effect.type === 'assign-callable') callable(effect.callable);
       else if (effect.type === 'call' && effect.call.callee.type === 'inline') callable(effect.call.callee.callable);
       else if (effect.type === 'each') effects(effect.body);
       else if (effect.type === 'if') {
@@ -109,45 +123,139 @@ export function walkNodes(nodes: StoryNode[], fn: (node: StoryNode) => void): vo
         if (node.type === 'call' && node.call.callee.type === 'inline') callable(node.call.callee.callable);
         if (node.type === 'interaction' || node.type === 'control') visit(node.label);
         if ('children' in node) visit(node.children);
+        if (node.type === 'select') visit(node.empty);
       }
     }
   }
   visit(nodes);
 }
 
-export function compileProject(sources: SourceInput[], options: CompileOptions = {}): CompileResult {
-  const passages: PassageIR[] = [],
-    diagnostics: Diagnostic[] = [];
-  let metadata = options.metadata ?? {};
-  const setup: string[] = [];
-  const moduleImports = new Map<string, ImportIR[]>();
-  const moduleBindings = new Map<string, Map<string, string>>();
-  let sourceModule: ParseResult['module'];
-  for (const input of sources) {
-    const parsed = parseSource(input.source, input.path, input.dialect, {
-      dialects: options.dialects,
-    });
-    diagnostics.push(...parsed.diagnostics);
-    if (sources.length === 1) sourceModule = parsed.module;
-    metadata = mergeMetadata(metadata, parsed.module?.metadata ?? {});
-    setup.push(...(parsed.module?.setup ?? []));
-    moduleImports.set(input.path, parsed.module?.imports ?? []);
-    const bindings = new Map((parsed.module?.imports ?? []).map((item) => [item.local, 'unknown']));
-    for (const node of parsed.module?.primary?.body ?? [])
-      if (node.type === 'callable' && node.callable.name) bindings.set(node.callable.name, node.callable.phase);
-    moduleBindings.set(input.path, bindings);
-    if (options.mode === 'vendor' && parsed.module?.imports.length)
-      diagnostics.push({
-        code: 'VENDOR_MODULE',
-        severity: 'error',
-        message: `YAML imports in ${input.path} require an ESM/Vite build. Data mode cannot load JavaScript modules.`,
-        span: parsed.module.primary?.span ?? { file: input.path, start: 0, end: Math.min(input.source.length, 3) },
-      });
-    for (const passage of parsed.passages) passages.push(passage);
+/** A derived route index. Initializers are never routable. */
+export function getPassages(story: Pick<StoryIR, 'modules'>): PassageIR[] {
+  return story.modules.flatMap((module) => module.passages);
+}
+
+function validateModuleBodies(
+  module: ModuleIR,
+  diagnostics: Diagnostic[],
+  ids: Pick<ReadonlySet<string>, 'has'>,
+): void {
+  type Names = ReadonlyMap<string, CallablePhase | ImportIR | null>;
+  const error = (code: string, message: string, span: Span) =>
+    diagnostics.push({ code, severity: 'error', message, span });
+  function checkPhase(name: string, required: InvocationPhase, names: Names, span: Span): void {
+    const binding = names.get(name);
+    if (binding === null) return; // a parameter or local value with a dynamic phase
+    if (binding === undefined) {
+      if (required === 'view' && ids.has(name))
+        error('PASSAGE_AS_VIEW', `${name} is a passage. Declare an explicit view with @view.`, span);
+      return;
+    }
+    // A JS import has an unknown phase until its first use in a typed position.
+    const phase = typeof binding === 'string' ? binding : (binding.phase ??= required);
+    if (phase !== required) error('CALLABLE_PHASE', `Cannot call ${name} (${phase}) as ${required}.`, span);
   }
-  const ids = new Map<string, PassageIR>();
+  function validate(p: PassageIR, parent: Names): Names {
+    const setup = module.setup.includes(p.id);
+    function validateCallable(callable: CallableIR, span: Span, names: Names): void {
+      const scope = new Map(names);
+      for (const param of callable.params) for (const name of bindingNames(param)) scope.set(name, null);
+      if (callable.phase === 'view') validateBlock(callable.body, scope, true);
+      else if (callable.phase === 'effect') validateEffects(callable.body, span, scope);
+      else validateEffects(callable.body.effects, span, scope);
+    }
+    function validateEffects(effects: EffectNode[], span: Span, inherited: Names) {
+      const names = new Map(inherited);
+      for (const effect of effects) {
+        if (effect.type === 'bind') {
+          for (const name of bindingNames(effect.binding)) names.set(name, null);
+        } else if (effect.type === 'call') {
+          if (effect.call.callee.type === 'inline') {
+            if (effect.call.callee.callable.phase !== 'effect')
+              error('CALLABLE_PHASE', 'An effect position requires an effect callable.', span);
+            validateCallable(effect.call.callee.callable, span, names);
+          }
+
+          if (effect.call.callee.type === 'binding') checkPhase(effect.call.callee.name, 'effect', names, span);
+        } else if (effect.type === 'assign-callable') {
+          validateCallable(effect.callable, span, names);
+        } else if (effect.type === 'if') {
+          validateEffects(effect.yes, span, names);
+          validateEffects(effect.no, span, names);
+        } else if (effect.type === 'each') {
+          const scope = new Map(names);
+          for (const name of bindingNames(effect.binding)) scope.set(name, null);
+          validateEffects(effect.body, span, scope);
+        }
+      }
+      return names;
+    }
+    function validateBlock(nodes: StoryNode[], inherited: Names, inView = false): Names {
+      let names = new Map(inherited);
+      const own = new Set<string>();
+      for (const node of nodes) {
+        if (node.type === 'callable' && node.callable.name) {
+          if (own.has(node.callable.name))
+            error('DUPLICATE_CALLABLE', `Duplicate callable: ${node.callable.name}`, node.span);
+          own.add(node.callable.name);
+          names.set(node.callable.name, node.callable.phase);
+        }
+        if (node.type === 'children' && !inView)
+          error('CHILDREN_POSITION', '@children is only valid inside a view callable.', node.span);
+        if ((node.type === 'suspend' || node.type === 'join' || node.type === 'select') && !inView && setup)
+          error('FLOW_SETUP', 'Setup cannot contain a reading boundary.', node.span);
+
+        if ('action' in node && node.action?.callee.type === 'binding')
+          checkPhase(node.action.callee.name, 'effect', names, node.span);
+        if ('action' in node && node.action?.callee.type === 'inline')
+          validateCallable(node.action.callee.callable, node.span, names);
+        if (node.type === 'call' && node.call.callee.type === 'binding')
+          checkPhase(node.call.callee.name, 'view', names, node.span);
+        if (node.type === 'call' && node.call.callee.type === 'inline')
+          validateCallable(node.call.callee.callable, node.span, names);
+        if (node.type === 'effect') names = validateEffects(node.effects, node.span, names);
+        if (node.type === 'if') {
+          validateBlock(node.yes, names, inView);
+          validateBlock(node.no, names, inView);
+        } else if (node.type === 'callable') validateCallable(node.callable, node.span, names);
+        else if (node.type === 'each') validateBlock(node.children, new Map(names).set(node.name, null), inView);
+        else if ('children' in node) validateBlock(node.children, names, inView);
+        if ('label' in node) validateBlock(node.label, names, inView);
+        if (node.type === 'select') {
+          if (node.name) names.set(node.name, null);
+          validateBlock(node.empty, names, inView);
+        }
+        if (node.type === 'suspend' && node.bind) for (const name of bindingNames(node.bind)) names.set(name, null);
+      }
+      return names;
+    }
+
+    return validateBlock(p.body, parent);
+  }
+  const imports: Names = new Map(module.imports.map((item) => [item.local, item]));
+  const scope = module.primary ? validate(module.primary, imports) : imports;
+  for (const passage of module.passages) validate(passage, scope);
+}
+
+export function compileProject(sources: SourceInput[], options: CompileOptions = {}): CompileResult {
+  const modules: ModuleIR[] = [];
+  const diagnostics: Diagnostic[] = [];
+  const moduleIds = new Set<string>();
+  let metadata = options.metadata ?? {};
   const error = (code: string, message: string, span: Span, hint?: string) =>
     diagnostics.push({ code, severity: 'error', message, span, hint });
+  for (const input of sources) {
+    const parsed = parseModule(input.source, input.path, input.dialect, options.dialects);
+    const { module } = parsed;
+    diagnostics.push(...parsed.diagnostics);
+    if (moduleIds.has(module.id))
+      error('DUPLICATE_MODULE', `Duplicate module id: ${module.id}`, { file: input.path, start: 0, end: 0 });
+    moduleIds.add(module.id);
+    metadata = mergeMetadata(metadata, module.metadata);
+    modules.push(module);
+  }
+  const passages = getPassages({ modules });
+  const ids = new Map<string, PassageIR>();
   for (const p of passages) {
     if (
       ids.has(p.id) &&
@@ -162,114 +270,50 @@ export function compileProject(sources: SourceInput[], options: CompileOptions =
       error('DUPLICATE_ID', `Duplicate passage id: ${p.id}`, p.span);
     ids.set(p.id, p);
   }
-  for (const p of passages) {
-    const imports = moduleImports.get(p.span.file) ?? [];
-    if (options.live === false && p.capabilities.includes('live'))
-      error(
-        'CAPABILITY_LIVE',
-        `${p.id} uses buttons or mutable regions but the snapshot context was selected.`,
-        p.span,
-      );
-    const validateNode = (n: StoryNode) => {
-      if (n.type === 'navigation' || n.type === 'include') {
-        const dest = ids.get(n.target);
-        if (!dest && !imports.some((binding) => binding.local === n.target))
-          error(
-            'PASSAGE_MISSING',
-            `Unknown or ambiguous fragment ${JSON.stringify(n.target)} referenced by ${p.id}.`,
-            n.span,
-            'Import a JS/ESM fragment or declare a passage with this id.',
-          );
-        if (dest) {
-          n.target = dest.id;
-        }
-      }
-      if (n.type === 'invoke' && !(options.runtimeExtensionIds ?? []).includes(n.id))
+  for (const module of modules) {
+    validateModuleBodies(module, diagnostics, ids);
+    const { imports, primary, passages: routes } = module;
+    for (const p of primary ? [primary, ...routes] : routes) {
+      if (options.live === false && p.capabilities.includes('live'))
         error(
-          'RUNTIME_EXTENSION_UNDECLARED',
-          `Runtime extension ${JSON.stringify(n.id)} is not declared by the build configuration.`,
-          n.span,
-          'Add the extension ID to compileOptions.runtimeExtensionIds and install the same implementation in StoryOptions.runtimeExtensions.',
+          'CAPABILITY_LIVE',
+          `${p.id} uses buttons or mutable regions but the snapshot context was selected.`,
+          p.span,
         );
-      if (n.type === 'each' && !n.key)
-        diagnostics.push({
-          code: 'LOOP_KEY',
-          severity: 'warning',
-          message:
-            'Loop identity uses item.id when present, otherwise its index. Supply ; key ... when order can change.',
-          span: n.span,
-        });
-    };
-    function validateCallable(callable: CallableIR, span: Span, names: ReadonlyMap<string, string>): void {
-      if (callable.phase === 'view') validateBlock(callable.body as StoryNode[], new Map(names), true);
-      else if (callable.phase === 'effect') validateEffects(callable.body as EffectNode[], span, names);
-      else validateEffects((callable.body as ValueCallableBodyIR).effects, span, names);
-    }
-    function validateEffects(effects: EffectNode[], span: Span, names: ReadonlyMap<string, string>): void {
-      for (const effect of effects) {
-        if (effect.type === 'call') {
-          if (effect.call.callee.type === 'inline') {
-            if (effect.call.callee.callable.phase !== 'effect')
-              error('CALLABLE_PHASE', 'An effect position requires an effect callable.', span);
-            validateCallable(effect.call.callee.callable, span, names);
-          }
-          if (
-            effect.call.callee.type === 'binding' &&
-            names.has(effect.call.callee.name) &&
-            names.get(effect.call.callee.name) !== 'effect'
-          )
-            error('CALLABLE_PHASE', `Expected an effect callable: ${effect.call.callee.name}`, span);
-        } else if (effect.type === 'assign-callable') {
-          validateCallable(effect.callable, span, names);
-        } else if (effect.type === 'publish-callable') {
-          validateCallable(effect.callable, span, names);
-        } else if (effect.type === 'if') {
-          validateEffects(effect.yes, span, names);
-          validateEffects(effect.no, span, names);
-        } else if (effect.type === 'each') validateEffects(effect.body, span, names);
-      }
-    }
-    function validateBlock(nodes: StoryNode[], inherited = new Map<string, string>(), inView = false): void {
-      const names = new Map(inherited);
-      for (const node of nodes) {
-        validateNode(node);
-        if (node.type === 'callable' && node.callable.name) {
-          if (names.has(node.callable.name) && !inherited.has(node.callable.name))
-            error('DUPLICATE_CALLABLE', `Duplicate callable: ${node.callable.name}`, node.span);
-          names.set(node.callable.name, node.callable.phase);
-        }
-        if (node.type === 'children' && !inView)
-          error('CHILDREN_POSITION', '@children is only valid inside a view callable.', node.span);
-        if ((node.type === 'suspend' || node.type === 'join') && !inView && setup.includes(p.id))
-          error('FLOW_SETUP', 'Setup cannot contain a reading boundary.', node.span);
-        if (
-          'action' in node &&
-          node.action?.callee.type === 'binding' &&
-          names.has(node.action.callee.name) &&
-          names.get(node.action.callee.name) !== 'effect'
-        )
-          error('CALLABLE_PHASE', `Expected an effect callable: ${node.action.callee.name}`, node.span);
-        if (node.type === 'call' && node.call.callee.type === 'binding') {
-          const name = node.call.callee.name;
-          const phase = names.get(name);
-          if (phase && phase !== 'view' && phase !== 'unknown')
-            error('CALLABLE_PHASE', `Cannot call a ${phase} callable as a view.`, node.span);
-          else if (!phase && ids.has(name))
+      const validateNode = (n: StoryNode) => {
+        const target =
+          n.type === 'include'
+            ? n.target
+            : n.type === 'navigation' && n.target.kind === 'static'
+              ? n.target.id
+              : undefined;
+        if (target !== undefined) {
+          if (!ids.has(target) && !imports.some((binding) => binding.local === target))
             error(
-              'PASSAGE_AS_VIEW',
-              `${name} is a passage, not a view callable. Declare an explicit view with @view.`,
-              node.span,
+              'PASSAGE_MISSING',
+              `Unknown or ambiguous fragment ${JSON.stringify(target)} referenced by ${p.id}.`,
+              n.span,
+              'Import a JS/ESM fragment or declare a passage with this id.',
             );
         }
-        if (node.type === 'effect') validateEffects(node.effects, node.span, names);
-        if (node.type === 'if') {
-          validateBlock(node.yes, names, inView);
-          validateBlock(node.no, names, inView);
-        } else if (node.type === 'callable') validateCallable(node.callable, node.span, names);
-        else if ('children' in node) validateBlock(node.children, names, inView);
-      }
+        if (n.type === 'invoke' && !(options.runtimeExtensionIds ?? []).includes(n.id))
+          error(
+            'RUNTIME_EXTENSION_UNDECLARED',
+            `Runtime extension ${JSON.stringify(n.id)} is not declared by the build configuration.`,
+            n.span,
+            'Add the extension ID to compileOptions.runtimeExtensionIds and install the same implementation in StoryOptions.runtimeExtensions.',
+          );
+        if (n.type === 'each' && !n.key)
+          diagnostics.push({
+            code: 'LOOP_KEY',
+            severity: 'warning',
+            message:
+              'Loop identity uses item.id when present, otherwise its index. Supply ; key ... when order can change.',
+            span: n.span,
+          });
+      };
+      walkNodes(p.body, validateNode);
     }
-    validateBlock(p.body, new Map(moduleBindings.get(p.span.file)));
   }
   const starts = passages.filter((p) => Array.isArray(p.metadata.tags) && p.metadata.tags.includes('start'));
   const entry = options.entry ?? (starts.length === 1 ? starts[0].id : '');
@@ -283,29 +327,11 @@ export function compileProject(sources: SourceInput[], options: CompileOptions =
     );
   else if (!ids.has(entry) && passages.length)
     error('ENTRY_MISSING', `Entry passage does not exist: ${entry}`, passages[0].span);
-  const seenSetup = new Set<string>();
-  for (const id of setup) {
-    if (!ids.has(id))
-      error(
-        'SETUP_MISSING',
-        `Setup passage does not exist: ${id}`,
-        passages[0]?.span ?? { file: '<project>', start: 0, end: 0 },
-      );
-    if (seenSetup.has(id))
-      error(
-        'DUPLICATE_SETUP',
-        `Duplicate setup passage: ${id}`,
-        ids.get(id)?.span ?? passages[0]?.span ?? { file: '<project>', start: 0, end: 0 },
-      );
-    seenSetup.add(id);
-  }
   const state = options.state ?? {};
   assertJson(state);
   return {
-    passages,
     diagnostics,
-    module: sourceModule,
-    story: { abi: ABI_VERSION, entry, state, metadata, passages, setup },
+    story: { abi: ABI_VERSION, entry, state, metadata, modules },
   };
 }
 
@@ -319,7 +345,7 @@ export function compileSource(
   return compileProject([{ path: file, source, dialect: options.dialect }], options);
 }
 
-export function assertValid(result: ParseResult): void {
+export function assertValid(result: Pick<ParseResult, 'diagnostics'>): void {
   const errors = result.diagnostics.filter((d) => d.severity === 'error');
   if (errors.length)
     throw new GnehError(

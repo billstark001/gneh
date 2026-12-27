@@ -13,7 +13,7 @@ Hello {{ $name }}
       'story.inkdown',
     );
     expect(result.diagnostics).toEqual([]);
-    expect(result.passages[0]?.body.some((node) => node.type === 'if')).toBe(true);
+    expect(result.module.passages[0]?.body.some((node) => node.type === 'if')).toBe(true);
   });
 
   test('provides an isolated, caller-owned lowering registry', () => {
@@ -33,7 +33,7 @@ line`,
       'story.inkdown',
     );
     expect(result.diagnostics).toEqual([]);
-    const body = result.passages[0].body;
+    const body = result.module.passages[0].body;
     const flatten = (nodes: typeof body): typeof body =>
       nodes.flatMap((node) => [node, ...('children' in node ? flatten(node.children) : [])]);
     const nodes = flatten(body);
@@ -47,7 +47,7 @@ line`,
   test('parses URL schemes in Markdown links as markup rather than JavaScript comments', () => {
     const result = parseInkdown(':: Start [start]\n[site](https://example.com)', 'story.inkdown');
     expect(result.diagnostics).toEqual([]);
-    expect(result.passages[0].body[0]).toMatchObject({
+    expect(result.module.passages[0].body[0]).toMatchObject({
       type: 'content',
       kind: 'paragraph',
       children: [expect.objectContaining({ type: 'content', kind: 'link', attrs: { href: 'https://example.com' } })],
@@ -64,7 +64,7 @@ line`,
       'story.inkdown',
     );
     expect(result.diagnostics).toEqual([]);
-    const body = result.passages[0].body;
+    const body = result.module.passages[0].body;
     const topList = body[0];
     expect(topList).toMatchObject({ type: 'content', kind: 'list' });
     if (topList.type !== 'content') throw new Error('expected list');

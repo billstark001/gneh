@@ -3,34 +3,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { assert, compiled, story, text, click } from './helpers.js';
+import { assert, linkRuntime, emittedStory, compiled, story, text, click } from './helpers.js';
 import { generateModule } from '../dist/index.js';
 import { Story, definePassages } from '../../runtime/dist/index.js';
-
-const runtime = new URL('../../runtime/dist/index.js', import.meta.url).href;
-const runtimeCompiler = new URL('../../runtime/dist/compiler/index.js', import.meta.url).href;
-
-const core = new URL('../../core/dist/index.js', import.meta.url).href;
-
-const linkRuntime = (code: string) =>
-  code
-    .replaceAll('"@gneh/runtime/compiler"', JSON.stringify(runtimeCompiler))
-    .replaceAll('"@gneh/runtime"', JSON.stringify(runtime));
-
-async function emittedStory(source, state = {}, modules = {}) {
-  const result = compiled(source, 'inkdown', { state });
-  const output = generateModule(result, source, 'test.inkdown');
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gneh-esm-'));
-  const file = path.join(dir, 'story.mjs');
-  for (const [name, contents] of Object.entries(modules)) await fs.writeFile(path.join(dir, name), contents);
-  await fs.writeFile(file, linkRuntime(output.code).replaceAll('"@gneh/core"', JSON.stringify(core)));
-  const module = await import(pathToFileURL(file).href);
-  const s = new Story(module.default, {
-    entry: result.story.entry,
-    state,
-  }).start();
-  return { story: s, module, output, dispose: () => fs.rm(dir, { recursive: true, force: true }) };
-}
 
 test('generated ESM and IR interpretation agree on mutations, conditions and navigation', async () => {
   const source = `:: Start
@@ -146,7 +121,7 @@ imports:
 
 test('authored passage declarations use the generic route-props ABI', () => {
   const source = ':: Card [start]\n{{ props.enemy }}';
-  const output = generateModule(compiled(source), source, 'card.inkdown');
+  const output = generateModule(compiled(source).story.modules[0], source);
   assert.match(output.declarations, /readonly "Card": Passage/);
   assert.equal(output.declarations.includes('Passage<{'), false);
   assert.equal(output.map.version, 3);
@@ -157,8 +132,8 @@ test('authored passage declarations use the generic route-props ABI', () => {
 test('generated runtime IR omits only compiler-owned source and full spans', () => {
   const source = `:: Start {"source":"author","span":{"label":"wide"},"asset":{"type":"image","source":"cover.png","span":{"label":"metadata"}}}\n${'A long authored paragraph that must not be duplicated in runtime IR. '.repeat(200)} {{ $name }}`;
   const result = compiled(source, 'inkdown', { state: { name: 'Ada' } });
-  const passages = result.passages;
-  const output = generateModule(result, source, 'story.inkdown');
+  const passages = result.story.modules[0].passages;
+  const output = generateModule(result.story.modules[0], source);
   assert.match(output.code, /"source":"author"/);
   assert.match(output.code, /"span":\{"label":"wide"\}/);
   assert.match(output.code, /"asset":\{"type":"image","source":"cover\.png","span":\{"label":"metadata"\}\}/);
@@ -205,13 +180,13 @@ Card: {{ label }}
 [[Next]]
 :: Next
 Next scene`;
-  const output = generateModule(compiled(source), source, 'chapter.inkdown', {
+  const output = generateModule(compiled(source).story.modules[0], source, {
     namespace: 'chapters/one.inkdown',
   });
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gneh-local-'));
   try {
     const file = path.join(dir, 'chapter.mjs');
-    await fs.writeFile(file, linkRuntime(output.code).replaceAll('"@gneh/core"', JSON.stringify(core)));
+    await fs.writeFile(file, linkRuntime(output.code));
     const module = await import(pathToFileURL(file).href);
     const first = new Story(module.default, { entry: 'chapters/one.inkdown#Start' }).start();
     assert.equal(first.current, 'chapters/one.inkdown#Start');
@@ -235,11 +210,11 @@ test('different modules may each define a private passage named Card', async () 
 [[Card]]
 :: Card
 ${id}`;
-      const output = generateModule(compiled(source), source, id + '.inkdown', {
+      const output = generateModule(compiled(source).story.modules[0], source, {
         namespace: id,
       });
       const file = path.join(dir, id + '.mjs');
-      await fs.writeFile(file, linkRuntime(output.code).replaceAll('"@gneh/core"', JSON.stringify(core)));
+      await fs.writeFile(file, linkRuntime(output.code));
       modules.push(await import(pathToFileURL(file).href));
     }
     const instance = new Story(definePassages(...modules.map((m) => m.default)), { entry: 'alpha#Start' }).start();
@@ -258,7 +233,7 @@ test('explicit namespace rewriting preserves a preceding lexical callable with t
 @Card()
 :: Card
 passage`;
-  const output = generateModule(compiled(source), source, 'chapter.inkdown', { namespace: 'chapter' });
+  const output = generateModule(compiled(source).story.modules[0], source, { namespace: 'chapter' });
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gneh-namespace-scope-'));
   try {
     const file = path.join(dir, 'chapter.mjs');
@@ -287,8 +262,28 @@ exports: [value, change]
     assert.equal(b.module.value, 'first');
     click(b.story, 'Change');
     assert.equal(b.module.value, 'second');
-    assert.match(b.output.declarations, /declare let change/);
+    assert.match(b.output.declarations, /as change/);
   } finally {
     await b.dispose();
+  }
+});
+
+test('ESM helper identifiers cannot capture author exports or imports', async () => {
+  const result = await emittedStory(
+    `---
+imports:
+  ./native.mjs: [passages]
+exports: [next]
+---
+@let next = passages
+:: Home [start]
+{{ next }}`,
+    {},
+    { 'native.mjs': 'export const passages = "ok";' },
+  );
+  try {
+    assert.equal(text(result.story.view), 'ok');
+  } finally {
+    await result.dispose();
   }
 });

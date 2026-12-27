@@ -1,11 +1,11 @@
-import { bindingNames, type Diagnostic, type ImportIR, type ParseResult } from '@gneh/core';
+import { bindingNames, type Diagnostic, type ImportIR, type ExportIR, type ParseResult } from '@gneh/core';
 
 /** Validate names that become real ESM bindings before code generation. */
 export function validateModuleLinkage(parsed: ParseResult, source: string, file: string): void {
   const importNames = new Map<string, ImportIR>();
   const report = (diagnostic: Omit<Diagnostic, 'severity'>) =>
     parsed.diagnostics.push({ ...diagnostic, severity: 'error' });
-  for (const binding of parsed.module?.imports ?? []) {
+  for (const binding of parsed.module.imports) {
     const previous = importNames.get(binding.local);
     if (previous && (previous.source !== binding.source || previous.imported !== binding.imported))
       report({
@@ -15,9 +15,27 @@ export function validateModuleLinkage(parsed: ParseResult, source: string, file:
       });
     importNames.set(binding.local, binding);
   }
+  parsed.module.imports = [...importNames.values()];
+  const passages = new Map(parsed.module.passages.map((p) => [p.id, p]));
+  const span = parsed.module.primary?.span ?? { file, start: 0, end: Math.min(source.length, 3) };
+  const seen = new Set<string>();
+  for (const id of parsed.module.setup) {
+    if (!passages.has(id) && !parsed.diagnostics.some((d) => d.code === 'SETUP_MISSING'))
+      report({ code: 'SETUP_MISSING', message: `Setup passage does not exist in this module: ${id}`, span });
+    if (seen.has(id))
+      report({
+        code: 'DUPLICATE_SETUP',
+        message: `Duplicate setup passage: ${id}`,
+        span: passages.get(id)?.span ?? span,
+      });
+    seen.add(id);
+  }
+  for (const [name, passage] of passages) {
+    if (importNames.has(name))
+      report({ code: 'MODULE_SHADOW', message: `Passage id shadows an import: ${name}`, span: passage.span });
+  }
   const direct = new Set<string>();
-  const generatedNames = new Set(['passages', '__gneh', '__sets', '__init', '__bindings', '__primary', '__primaryIR']);
-  for (const node of parsed.module?.primary?.body ?? []) {
+  for (const node of parsed.module.primary?.body ?? []) {
     const names =
       node.type === 'callable' && node.callable.name
         ? [node.callable.name]
@@ -49,26 +67,18 @@ export function validateModuleLinkage(parsed: ParseResult, source: string, file:
       direct.add(name);
     }
   }
-  for (const binding of parsed.module?.imports ?? [])
-    if (generatedNames.has(binding.local) || /^__(?:ir|p)\d+$/.test(binding.local))
-      report({
-        code: 'MODULE_RESERVED',
-        message: `Import binding is reserved by generated module linkage: ${binding.local}`,
-        span: { file, start: 0, end: Math.min(source.length, 3) },
-      });
-  for (const item of parsed.module?.exports ?? []) {
-    const span = parsed.module?.primary?.span ?? { file, start: 0, end: Math.min(source.length, 3) };
-    if (generatedNames.has(item.local) || /^__(?:ir|p)\d+$/.test(item.local))
-      report({
-        code: 'MODULE_RESERVED',
-        message: `Export binding is reserved by generated module linkage: ${item.local}`,
-        span,
-      });
-    else if (!direct.has(item.local))
+  const exports = new Map<string, ExportIR>();
+  for (const item of parsed.module.exports) {
+    const previous = exports.get(item.exported);
+    if (item.exported === 'default' || (previous && previous.local !== item.local))
+      report({ code: 'EXPORT_CONFLICT', message: `Duplicate or reserved ESM export: ${item.exported}`, span });
+    exports.set(item.exported, item);
+    if (!direct.has(item.local))
       report({
         code: 'EXPORT_UNKNOWN',
         message: `Exported binding is not definitely assigned in primary: ${item.local}`,
         span,
       });
   }
+  parsed.module.exports = [...exports.values()];
 }
