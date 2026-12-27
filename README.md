@@ -95,7 +95,7 @@ The room beyond the door is quiet.
 
 `$hp`, `$player.stats.hp`, and `_items[0]?.name` in prose use pure-expr's interpolation scanner and are syntax sugar for explicit `{{ ... }}` values. Use `@view` for reusable Inkdown render behavior; a `::` header always declares a navigable passage, never an implicit view. Initial state is ordinary application data passed to `Story`.
 
-File YAML owns module metadata, imports, named exports, and setup. Passage metadata lives only in Twee header JSON. The generated module default-exports an immutable `PassageSet` keyed by canonical ID.
+File YAML owns module metadata, imports, named exports, and setup. Passage metadata lives only in Twee header JSON. The generated module default-exports an immutable `PassageSet` keyed by canonical ID. ABI 2 keeps each source module in `story.modules`. For data-mode execution, provide imported bindings under `StoryOptions.imports[moduleId]` by local name.
 
 ## Reading and navigation
 
@@ -111,7 +111,9 @@ const story = new Story(passages, {
 }).start();
 ```
 
-Use `story.advance()` for manual waits. `back()` returns from a reference and keeps reader actions. `undo()` restores a story checkpoint. See [Reading, decisions and references](docs/READING.md) for the complete settings, passage overrides, browser integration and save format.
+Use `story.advance()` for manual waits. Capture `story.suspension.token` when starting a task and pass it to `story.completeTask(token, result)`. A stale completion returns false. `back()` returns from a reference and keeps reader actions. `undo()` restores a story checkpoint. See [Reading, decisions and references](docs/READING.md) for the complete settings, passage overrides, browser integration and save format.
+
+`story.load(raw)` tries to restore the current position even if the work's save version or layout changed. Supply `story.load(raw, { upgrade })` to edit an older save before restoration. See [Work identity and save upgrades](docs/WORK_IDENTITY.md).
 
 ## Handwritten JavaScript uses the same ABI
 

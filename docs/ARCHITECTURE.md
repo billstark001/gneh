@@ -21,7 +21,7 @@ handwritten ESM ─────────────────────�
                                   host application / template
 ```
 
-The IR describes story behavior, not DOM behavior. `View.kind = "paragraph"` is document semantics rather than an `HTMLElement`. Source spans remain attached to IR for diagnostics, generated code, and language-service mapping. The current ABI is 1.
+The IR describes story behavior, not DOM behavior. `View.kind = "paragraph"` is document semantics rather than an `HTMLElement`. Source spans remain attached to IR for diagnostics, generated code, and language-service mapping. The current ABI is 2.
 
 ## Frontend phases
 
@@ -94,15 +94,17 @@ interface Fragment<P extends object = Record<string, unknown>> {
   readonly capabilities: readonly string[];
   readonly bindings?: Readonly<Record<string, unknown>>;
   enter?: (ctx: FragmentContext, props: P) => void;
-  render: (ctx: FragmentContext, props: P) => ViewInput;
+  render: (ctx: FragmentContext, props: P) => RenderInput;
 }
 ```
 
-`definePassage()` creates a branded handwritten passage, while `defineIRFragment()` from `@gneh/runtime/compiler` adapts passage IR to the same brand. `defineFragment()` remains the lower-level API for non-navigable nested fragments. Generated ESM embeds IR, constructs passages, and default-exports a branded immutable `PassageSet`.
+`definePassage()` creates a branded handwritten passage, while `defineIRFragment()` from `@gneh/runtime/compiler` adapts passage IR to the same brand. `defineFragment()` remains the lower-level API for non-navigable nested fragments. Generated ESM and interpreted data both call `instantiateModule(module, imports, cells)` from `@gneh/runtime/compiler` to construct a branded immutable `PassageSet`.
 
 The statement that `.inkdown` and `.mjs` are equivalent means that they meet at this ABI. It does not imply byte-identical output, reversible JavaScript, or identical source maps. Generated modules are normal ESM and do not use string evaluation.
 
 ## Modules and large projects
+
+Each file produces one `ModuleIR` with its source ID, optional primary initializer, imports, exports, metadata, ordered setup IDs and passages. `StoryIR.modules` preserves source order and `getPassages(story)` derives a route list. The data loader checks all declared import slots before any initializer executes. Supply them under `StoryOptions.imports[moduleId][localName]`. The JS host owns dependency resolution.
 
 A multi-passage source file has one generated ESM scope. Its first YAML block declares static imports, named exports, metadata, and an ordered setup plan. A headerless `primary` region initializes module lexical bindings once per ESM instance; generated live cells connect selected bindings to named ESM exports. The default export is the file's keyed `PassageSet`. Application code composes sets with `definePassages`; no first-passage fallback or display-name route alias exists.
 
@@ -112,7 +114,7 @@ Value, view, and effect callables share one phase-typed IR. A call records its c
 
 Lexical environments are parent-linked records. Declarations materialize in source order, calls allocate child environments for parameters and locals, and closures retain only the outward chain that they captured. Environments never retain child call frames. Unmounting a Fragment clears its local, region, prop, and cleanup stores, so unreachable closure graphs remain collectable by the JavaScript runtime.
 
-Inkdown actions and views use lexical capture. Normal Sugarcast widgets publish captured views into the transient Story registry; `local` widgets remain lexical. Karlowe macros and views capture lexically, while `$` callable assignment publishes and `_` assignment remains lexical. The registry and closure environments are never serialized. Value callables execute in a read-only story-state phase; they may update invocation-local temporaries but cannot consume effect-time randomness.
+Inkdown actions and views use lexical capture. Normal Sugarcast widgets publish captured views into the transient Story registry; `local` widgets remain lexical. Karlowe assigns lexical macros to temporaries. Persistent assignments store a passage ID, a declaration ID and JSON copies of referenced lexical inputs. Invocation resolves the declaration against the installed work and reads world variables from current state. The registry and closure environments are never serialized. Value callables execute in a read-only story-state phase; they may update invocation-local temporaries but cannot consume effect-time randomness.
 
 Generated modules preserve authored Fragment IDs. Because application code explicitly combines story modules, those IDs are project-global at the composition boundary and `Story` rejects collisions instead of silently namespacing or overwriting them. Applications that rename IDs or require long-term save compatibility should own a route/state migration policy.
 
@@ -120,14 +122,11 @@ CLI project compilation requires globally unique passage IDs. Individual ESM mod
 
 ## Effects, transactions, and rendering
 
-- `render` receives read-only state and may be called more than once.
-- `enter` runs once when a Fragment instance is first mounted.
-- actions and `ctx.mutate` run inside synchronous transactions.
-- a failed mutation, invalid JSON state, expression-budget overflow, or structural error rolls back the transaction.
-- `history.checkpoints` selects which decisions, actions and resumes create bounded undo snapshots. Reference navigation has an independent reading trail.
-- asynchronous transactions and atomicity across `await` are not supported.
+The kernel uses a synchronous candidate for each operation. It detaches JSON state, journals mounted execution cells, settles entry effects and redirects, validates the result and publishes the world, position, view and active inputs together. A failed attempt keeps committed instances and tokens alive. Cleanup, traces, subscribers and external work run after publication. See [Lifecycle](LIFECYCLE.md) for ordering and storage ownership.
 
-Inkdown passages normally use reactive structural evaluation. An explicit source-position `@effect` switches that passage to materialized evaluation because retaining values on both sides of an ordered write is otherwise impossible. Karlowe and Sugarcast passages are also materialized: expressions and source-position effects are evaluated once per mounted Fragment, in document order. Bound form controls are the deliberate exception and continue to observe current state. This policy lives on `PassageIR`; the runtime does not infer semantics from a dialect name.
+`render` and value calls read the world. Entry and dispatched actions can write during the operation. A new game initializes the world before repeatable setup installs bindings. Setup is read-only with respect to the world. History policy chooses whether a successful decision, action or resume captures a checkpoint. References keep a separate reading trail.
+
+Evaluation time is local. Inkdown defaults to reactive output. `@materialized` captures values on first reach and `@reactive` explicitly requests a repeatable projection. An `@effect` records its own execution without changing the whole passage. Branches controlling one-shot writes retain the reached path. Karlowe and Sugarcast default to materialized source order. Bound controls observe the current value. The interpreter reads the IR policy independently of dialect.
 
 Version 0.1 recomputes the current semantic view after a transaction. Stable include and loop keys preserve Fragment and DOM identity, but this is not a fine-grained signal graph and does not promise O(changed nodes) work.
 
@@ -137,7 +136,7 @@ Snapshot mode can render and navigate but rejects action buttons and mutable reg
 
 The shared syntax layer emits unresolved navigation intents, explicit reading suspensions and joins. The runtime compiles a per-passage plan from the immutable source IR and resolved options. This allows one imported module to serve multiple Story instances. The planner resolves the effective intent for grouping and puts candidate suspensions before the next unit's effects. The interpreter checks these boundaries on the actual execution path. Empty branches consume no click. A grouped decision stops at the end of the available choices.
 
-Structural paths and loop keys identify continuation slots across remounts. The execution key covers initial passage IDs and execution settings, excluding display projection. The application supplies the [work ID and save version](WORK_IDENTITY.md). Required suspensions always wait for their matching API. Only the outermost render projects the reached view, so pauses inside included fragments can hide earlier content. Cumulative rendering strips internal markers while preserving paragraphs.
+Structural paths, explicit anchors and loop keys identify continuation slots across remounts. Shared settings and per-frame execution layouts exclude display projection. The application supplies the [work ID and save version](WORK_IDENTITY.md). Required suspensions always wait for their matching API. Only the outermost render projects the reached view, so pauses inside included fragments can hide earlier content. Cumulative rendering strips internal markers while preserving paragraphs.
 
 See [Reading and navigation](READING.md) for behavior settings and examples.
 
@@ -151,7 +150,7 @@ handle.clear();
 handle.reset();
 ```
 
-A region belongs to the Fragment instance that declared it. It is not a global hook selector or a `document.querySelector` alias. Handles become stale when their owner is unmounted. Region overrides are transient UI state and are not serialized into history or saves; persistent content belongs in story state.
+A region belongs to the Fragment instance that declared it. Handles expire on unmount. Host overrides through `ctx.region` or `story.region` are transient and accept only `ViewInput`. A presentation update replaces the projected content without evaluating the story or moving its frontier. Authored `region-change` instructions store an ordered sequence of template addresses in the reading position. Rebuilding binds these addresses to live content and interaction handlers. Removing the host override exposes the authored result.
 
 Karlowe named hooks lower to these regions. `replace`, `append`, and `prepend` accept only a semantic `?hook` reference. `?sidebar` lowers to a host portal operation, so the application chooses where a sidebar exists and how it is rendered. Missing host operations fail explicitly rather than acquiring browser globals in the core. A portal host may return a cleanup function; the owning Fragment invokes it on dispose.
 
@@ -189,4 +188,4 @@ Inspection exposes three versioned boundaries—container records, frontend-lowe
 
 Portable expressions are evaluated from their ESTree by pure-expr in both source/IR and generated-ESM workflows. Tests compare state, visible text, choices, and navigation rather than treating the existence of an ESM file as proof of semantic equivalence.
 
-Structural traversal and actions still reuse runtime IR machinery. Source maps are expression-level and do not promise exact columns for every token produced by a dialect alias transformation.
+Structural traversal and actions still reuse runtime IR machinery. Generated ESM maps the initializer and passage records to their source lines. Exact expression diagnostics use IR spans.
