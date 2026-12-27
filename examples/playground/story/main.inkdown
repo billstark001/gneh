@@ -85,13 +85,24 @@ The observatory is smaller than it looked from below. A red blanket covers the
 chair. A plate waits with three sugared biscuits. Beyond the round window, the
 universe leans near enough to fog the pane.
 
-~>
+@pause(first-transmission)
 
 In the radio's green eye, something vast and lonely turns in its sleep.
 
+@choose greeting {
+  @option("a few notes of a lullaby") {Hum into the microphone}
+  @option("the clink of a teaspoon", $hasTea) {Tap your cup}
+}
+
+@materialized {
+  You send {{ greeting }} into the dark. The needle trembles at **{{ $signal }}**.
+}
+
+@reactive {
 ::: meter {.night-meter}
 SIGNAL: **{{ $signal }} / 3**
 :::
+}
 
 @if ($signal < 3) {
   Each careful adjustment separates one voice from the static: a low, frightened
@@ -135,9 +146,7 @@ These entries live in story state. The list below is rendered with an Inkdown
 
 [[Return to the entrance -> Start]]
 
-@if ($enemy.hp <= 0) {
-  [[Climb to the observatory -> Observatory]]
-}
+[[Follow the trail of stars -> {{ $enemy.hp <= 0 ? "Observatory" : "Vault" }}]]
 
 :: WelcomeEnding {"title":"05 / A Place at the Table"}
 @do $ending = "welcome";

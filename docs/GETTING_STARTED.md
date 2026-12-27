@@ -89,7 +89,7 @@ Use `npm run build` and `npm run preview` for the web application.
 
 ## Workspace examples and verification
 
-`examples/playground` is a three-dialect application, `examples/snapshot` uses narrative segmentation, current-beat projection and decision checkpoints, and `examples/opinion-wiki` combines compiled Inkdown with handwritten JavaScript passages, authored views, and an application-owned LaTeX renderer plugin. Each example supports `dev`, `build`, and `preview`. The production build writes a deployable `dist/index.html`. Playground and Snapshot also provide a CLI `check` script. The complete editable starter lives in `packages/create/template`; `pnpm build:examples` runs every example's own build script and keeps output beside its project.
+`examples/playground` is a three-dialect application, `examples/snapshot` uses narrative segmentation, current-beat projection and decision checkpoints, and `examples/opinion-wiki` combines compiled Inkdown with a handwritten JavaScript passage, an imported `defineAction` for reading progress, reusable views and an application-owned LaTeX renderer plugin. Each example supports `dev`, `build`, and `preview`. The production build writes a deployable `dist/index.html`. Playground and Snapshot also provide a CLI `check` script. The complete editable starter lives in `packages/create/template`; `pnpm build:examples` runs every example's own build script and keeps output beside its project.
 
 ```sh
 pnpm check

@@ -20,7 +20,7 @@ export function formulaSource(id) {
 /** @typedef {{ id: keyof typeof formulae; label?: string; display?: boolean }} FormulaProps */
 export default defineView(
   /** @param {FormulaProps} props */
-  (props) =>
+  (_ctx, props) =>
     v.extension('latex', {
       source: formulaSource(props.id),
       label: props.label ?? 'Mathematical expression',

@@ -15,13 +15,14 @@ export default definePassage({
       return passages.Primer;
     },
   },
-  enter(ctx) {
-    ctx.onDispose(() => {
-      // A real passage can release observers, timers, or media handles here.
-    });
-  },
   render(ctx, props) {
     const confidence = Number(ctx.state.confidence);
+    const adjustments = ctx.slot('adjustments', () => 0);
+    const adjust = (delta) =>
+      ctx.dispatch((action) => {
+        action.state.confidence = Math.max(0.05, Math.min(0.95, Number(action.state.confidence) + delta));
+        action.setSlot('adjustments', adjustments + 1);
+      });
     const interpretation =
       confidence < 0.2
         ? 'Only near neighbours can interact; fragmentation is easier to sustain.'
@@ -43,16 +44,9 @@ export default definePassage({
         () => [
           v.heading(2, 'Confidence radius'),
           v.p('Current illustrative value: ', v.strong(confidence.toFixed(2))),
-          v.button('Narrow −0.05', () =>
-            ctx.dispatch((action) => {
-              action.state.confidence = Math.max(0.05, Number(action.state.confidence) - 0.05);
-            }),
-          ),
-          v.button('Widen +0.05', () =>
-            ctx.dispatch((action) => {
-              action.state.confidence = Math.min(0.95, Number(action.state.confidence) + 0.05);
-            }),
-          ),
+          v.p('Adjustments at this reading position: ', adjustments),
+          v.button('Narrow −0.05', () => adjust(-0.05)),
+          v.button('Widen +0.05', () => adjust(0.05)),
         ],
         'controls',
       ),

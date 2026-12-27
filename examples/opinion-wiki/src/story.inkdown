@@ -5,13 +5,8 @@ imports:
     formulaDescription: =
   ./ModelLab.mjs:
     default: ModelLab
+  ./progress.mjs: [markRead]
 ---
-@action markRead(topic) {
-  @if (!$completed.includes(topic)) {
-    @do $completed.push(topic);
-  }
-}
-
 @view TopicHeader({ eyebrow, title, summary }) {
   ::: topic-header {eyebrow={{ eyebrow }} title={{ title }}}
   # {{ title }}
@@ -259,6 +254,7 @@ This map does not name model variants, derived operators, experimental configura
 This example also serves as a gneh feature map:
 
 - passages, metadata, links, lists, styled containers, and authored views live in `story.inkdown`;
+- `progress.mjs` exports the `markRead` action used by topic buttons
 - `Formula.mjs` uses `defineView()` to emit semantic LaTeX nodes;
 - `latex-plugin.mjs` is an application-owned `renderer-dom` plugin backed by KaTeX;
 - `ModelLab.mjs` is a handwritten `definePassage()` with state, lifecycle, regions, and actions;
