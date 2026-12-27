@@ -8,10 +8,14 @@ import type { EvaluationContext, Scope } from './view.js';
 
 export function bindPattern(pattern: BindingPattern, value: unknown, ctx: EvaluationContext, scope: Scope): void {
   switch (pattern.type) {
-    case 'Identifier':
+    case 'Identifier': {
       invariant(!pattern.name.startsWith('$'), 'E_BINDING', 'Persistent state cannot be declared as a local binding.');
-      scope[safeKey(pattern.name)] = value;
+      const key = safeKey(pattern.name);
+      // Preserve an existing local cell, but never assign through an inherited export setter.
+      if (Object.hasOwn(scope, key)) scope[key] = value;
+      else Object.defineProperty(scope, key, { value, enumerable: true, configurable: true, writable: true });
       return;
+    }
     case 'AssignmentPattern':
       bindPattern(
         pattern.left,
